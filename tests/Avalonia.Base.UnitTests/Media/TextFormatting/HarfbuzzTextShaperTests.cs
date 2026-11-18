@@ -247,6 +247,31 @@ public class HarfBuzzTextShaperTests
         }
     }
 
+    [Theory]
+    [InlineData(12, 0)]
+    [InlineData(24, 0)]
+    [InlineData(24, 2)]
+    public void ShapeText_TabWithoutIncrementalTabWidth_MatchesFourShapedSpaces(double fontSize, double letterSpacing)
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            var typeface = LoadTypeface(s_TrakTestFontUri);
+            var options = new TextShaperOptions(typeface, fontSize, letterSpacing: letterSpacing);
+
+            var spaces = _shaper.ShapeText("    ".AsMemory(), options);
+            var tab = _shaper.ShapeText("\t".AsMemory(), options);
+
+            var spacesWidth = 0.0;
+
+            for (var i = 0; i < spaces.Length; i++)
+            {
+                spacesWidth += spaces[i].GlyphAdvance;
+            }
+
+            Assert.Equal(spacesWidth, tab[0].GlyphAdvance, 6);
+        }
+    }
+
     private static GlyphTypeface LoadTypeface(string uri)
     {
         var assetLoader = new StandardAssetLoader();

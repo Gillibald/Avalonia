@@ -96,6 +96,8 @@ namespace Avalonia.Harfbuzz
 
                 if (originalCluster < containingText.Length && containingText[originalCluster] == '\t')
                 {
+                    var shapedTabGlyph = glyphIndex;
+
                     glyphIndex = glyphTypeface.CharacterToGlyphMap[' '];
 
                     if(options.IncrementalTabWidth > 0)
@@ -104,10 +106,16 @@ namespace Avalonia.Harfbuzz
                     }
                     else
                     {
-                        glyphTypeface.TryGetHorizontalGlyphAdvance(glyphIndex, out var advance);
+                        // A tab is as wide as four spaces would be shaped. HarfBuzz adds the same
+                        // tracking to every grapheme in the run, so it is the tab glyph's shaped
+                        // advance less its design advance.
+                        glyphTypeface.TryGetHorizontalGlyphAdvance(shapedTabGlyph, out var tabAdvance);
+                        glyphTypeface.TryGetHorizontalGlyphAdvance(glyphIndex, out var spaceAdvance);
 
-                        glyphAdvance = 4 * advance * textScale;
-                    }                          
+                        var tracking = glyphPositions[i].XAdvance - tabAdvance;
+
+                        glyphAdvance = 4 * ((spaceAdvance + tracking) * textScale + options.LetterSpacing);
+                    }
                 }
 
                 shapedBuffer[i] = new Media.TextFormatting.GlyphInfo(glyphIndex, glyphCluster, glyphAdvance, glyphOffset);
