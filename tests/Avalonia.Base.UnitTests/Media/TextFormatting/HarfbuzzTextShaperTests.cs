@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Base.UnitTests.Media.Fonts.Tables;
 using Avalonia.Harfbuzz;
 using Avalonia.Media;
@@ -14,6 +16,10 @@ public class HarfBuzzTextShaperTests
 {
     private static readonly string s_InterFontUri =
         "resm:Avalonia.Base.UnitTests.Assets.Inter-Regular.ttf?assembly=Avalonia.Base.UnitTests";
+
+    // Inter subset to "abc" and space, with no tab glyph, and one normal track: 0 FUnits at 12 pt, -200 FUnits at 24 pt.
+    private static readonly string s_TrakTestFontUri =
+        "resm:Avalonia.Base.UnitTests.Assets.TrakTest.ttf?assembly=Avalonia.Base.UnitTests";
 
     private readonly HarfBuzzTextShaper _shaper;
     
@@ -121,6 +127,115 @@ public class HarfBuzzTextShaperTests
                     $"Glyph cluster at index {i} was {result[i].GlyphCluster}, expected a value in [0, 5).");
             }
         }
+    }
+
+    [Theory]
+    [InlineData(12, 0)]
+    [InlineData(18, -100)]
+    [InlineData(24, -200)]
+    public void ShapeText_AppliesTrackingForFontRenderingEmSize(double fontSize, double expectedTracking)
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            var typeface = LoadTypeface(s_TrakTestFontUri);
+
+            var result = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, fontSize));
+
+            var glyph = typeface.CharacterToGlyphMap['a'];
+            Assert.True(typeface.TryGetHorizontalGlyphAdvance(glyph, out var designAdvance));
+
+            var expectedAdvance = (designAdvance + expectedTracking) * fontSize / typeface.Metrics.DesignEmHeight;
+
+            Assert.Equal(expectedAdvance, result[0].GlyphAdvance, 6);
+        }
+    }
+
+    [Fact]
+    public void ShapeText_AlternatingSizes_KeepsTrackingPerSize()
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            var typeface = LoadTypeface(s_TrakTestFontUri);
+
+            var at12 = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, 12))[0].GlyphAdvance;
+            var at24 = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, 24))[0].GlyphAdvance;
+            var at12Again = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, 12))[0].GlyphAdvance;
+
+            Assert.Equal(at12, at12Again);
+            Assert.True(at24 < 2 * at12);
+        }
+    }
+
+    [Fact]
+    public void ShapeText_ManyDistinctSizes_AppliesTrackingForEachSize()
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            var typeface = LoadTypeface(s_TrakTestFontUri);
+
+            var glyph = typeface.CharacterToGlyphMap['a'];
+            Assert.True(typeface.TryGetHorizontalGlyphAdvance(glyph, out var designAdvance));
+
+            for (var fontSize = 12.0; fontSize <= 24.0; fontSize += 0.25)
+            {
+                var result = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, fontSize));
+
+                var tracking = -200 * (fontSize - 12) / 12;
+                var unitScale = fontSize / typeface.Metrics.DesignEmHeight;
+                var expectedAdvance = (designAdvance + tracking) * unitScale;
+
+                // HarfBuzz rounds the interpolated tracking to whole font units.
+                var tolerance = 0.5 * unitScale + 1e-9;
+
+                Assert.InRange(result[0].GlyphAdvance, expectedAdvance - tolerance, expectedAdvance + tolerance);
+            }
+        }
+    }
+
+    [Fact]
+    public void ShapeText_ConcurrentSizesOnSharedTypeface_KeepsTrackingPerSize()
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            var typeface = LoadTypeface(s_TrakTestFontUri);
+
+            var expectedAt12 = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, 12))[0].GlyphAdvance;
+            var expectedAt24 = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, 24))[0].GlyphAdvance;
+
+            using var start = new Barrier(2);
+
+            double ShapeRepeatedly(double fontSize, double expected)
+            {
+                start.SignalAndWait();
+
+                for (var i = 0; i < 2000; i++)
+                {
+                    var advance = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, fontSize))[0].GlyphAdvance;
+
+                    if (advance != expected)
+                    {
+                        return advance;
+                    }
+                }
+
+                return expected;
+            }
+
+            var at12 = Task.Run(() => ShapeRepeatedly(12, expectedAt12));
+            var at24 = Task.Run(() => ShapeRepeatedly(24, expectedAt24));
+
+            Assert.Equal(expectedAt12, at12.GetAwaiter().GetResult());
+            Assert.Equal(expectedAt24, at24.GetAwaiter().GetResult());
+        }
+    }
+
+    private static GlyphTypeface LoadTypeface(string uri)
+    {
+        var assetLoader = new StandardAssetLoader();
+
+        using var stream = assetLoader.Open(new Uri(uri));
+
+        return new GlyphTypeface(new CustomPlatformTypeface(stream));
     }
 
     private TextShaperOptions CreateTextShaperOptions(
