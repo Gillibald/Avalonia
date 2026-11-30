@@ -113,6 +113,7 @@ internal struct PushOpacityMaskPayload : IRenderDataPayload<PushOpacityMaskPaylo
 
     public int Brush;
     public Rect Bounds;
+    public MaskType MaskType;
 }
 
 internal struct PushTransformPayload : IRenderDataPayload<PushTransformPayload>

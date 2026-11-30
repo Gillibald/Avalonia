@@ -104,10 +104,27 @@ internal partial class RenderDataStream
             return new ReplayScope { Kind = RenderDataOpcode.PushOpacity, Active = opacity != 1 };
         }
 
-        public ReplayScope OnPushOpacityMask(IBrush? brush, Rect bounds)
+        public ReplayScope OnPushOpacityMask(IBrush? brush, Rect bounds, MaskType maskType)
         {
             if (brush != null)
-                _context.PushOpacityMask(brush, bounds);
+            {
+                if (maskType == MaskType.Luminance && _context is IDrawingContextImplWithLuminanceMask luminanceImpl)
+                {
+                    luminanceImpl.PushOpacityMask(brush, bounds, MaskType.Luminance);
+                }
+                else
+                {
+                    if (maskType == MaskType.Luminance)
+                    {
+                        CompositingFallbackWarnings.Log(CompositingFallback.LuminanceMask, _context,
+                            "Backend does not implement IDrawingContextImplWithLuminanceMask; " +
+                            "falling back to alpha mask. SVG luminance-mode masks will render " +
+                            "incorrectly.");
+                    }
+
+                    _context.PushOpacityMask(brush, bounds);
+                }
+            }
             return new ReplayScope { Kind = RenderDataOpcode.PushOpacityMask, Active = brush != null };
         }
 

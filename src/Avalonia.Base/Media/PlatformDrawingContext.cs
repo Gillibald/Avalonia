@@ -98,6 +98,25 @@ internal sealed class PlatformDrawingContext : DrawingContext
     protected override void PushOpacityMaskCore(IBrush mask, Rect bounds) =>
         _impl.PushOpacityMask(mask, bounds);
 
+    protected override void PushOpacityMaskCore(IBrush mask, Rect bounds, MaskType maskType)
+    {
+        if (maskType == MaskType.Luminance
+            && _impl is IDrawingContextImplWithLuminanceMask probe)
+        {
+            probe.PushOpacityMask(mask, bounds, maskType);
+            return;
+        }
+
+        if (maskType == MaskType.Luminance)
+        {
+            CompositingFallbackWarnings.Log(CompositingFallback.LuminanceMask, this,
+                "Backend does not implement IDrawingContextImplWithLuminanceMask; " +
+                "falling back to alpha mask. Luminance mode will render incorrectly.");
+        }
+
+        _impl.PushOpacityMask(mask, bounds);
+    }
+
     protected override void PushTransformCore(Matrix matrix)
     {
         _transforms ??= TransformStackPool.Get();

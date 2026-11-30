@@ -427,6 +427,9 @@ internal class RenderDataDrawingContext : DrawingContext
     }
 
     protected override void PushOpacityMaskCore(IBrush? mask, Rect bounds)
+        => PushOpacityMaskCore(mask, bounds, MaskType.Alpha);
+
+    protected override void PushOpacityMaskCore(IBrush? mask, Rect bounds, MaskType maskType)
     {
         if (mask == null)
         {
@@ -435,7 +438,7 @@ internal class RenderDataDrawingContext : DrawingContext
         }
 
         var before = Stream.OpcodeLength;
-        Stream.PushOpacityMask(CaptureBrush(mask), bounds);
+        Stream.PushOpacityMask(CaptureBrush(mask), bounds, maskType);
         PushedScope(before);
     }
 

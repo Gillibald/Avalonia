@@ -126,7 +126,7 @@ internal partial class RenderDataStream
                     {
                         var p = reader.ReadPayload<PushOpacityMaskPayload>();
                         scopes[depth++] = visitor.OnPushOpacityMask(
-                            (IBrush?)_resources[p.Brush], p.Bounds);
+                            (IBrush?)_resources[p.Brush], p.Bounds, p.MaskType);
                         break;
                     }
                     case RenderDataOpcode.PushTransform:

@@ -126,7 +126,7 @@ internal partial class RenderDataStream
         public BoundsScope OnPushClip(RoundedRect clip) => EnterChildScope();
         public BoundsScope OnPushGeometryClip(IGeometryImpl? geometry) => EnterChildScope();
         public BoundsScope OnPushOpacity(double opacity) => EnterChildScope();
-        public BoundsScope OnPushOpacityMask(IBrush? brush, Rect bounds) => EnterChildScope();
+        public BoundsScope OnPushOpacityMask(IBrush? brush, Rect bounds, MaskType maskType) => EnterChildScope();
         public BoundsScope OnPushTransform(Matrix matrix) => EnterChildScope(true, matrix);
         public BoundsScope OnPushRenderOptions(RenderOptions options) => EnterChildScope();
         public BoundsScope OnPushTextOptions(TextOptions options) => EnterChildScope();

@@ -242,7 +242,7 @@ internal partial class RenderDataStream
         public HitTestScope OnPushOpacity(double opacity)
             => new HitTestScope { SavedLive = Live };
 
-        public HitTestScope OnPushOpacityMask(IBrush? brush, Rect bounds)
+        public HitTestScope OnPushOpacityMask(IBrush? brush, Rect bounds, MaskType maskType)
             => new HitTestScope { SavedLive = Live };
 
         public HitTestScope OnPushTransform(Matrix matrix)

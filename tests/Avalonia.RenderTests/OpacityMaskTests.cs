@@ -1,6 +1,7 @@
 ﻿using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -161,6 +162,50 @@ namespace Avalonia.Skia.RenderTests
 
             await RenderToFile(target);
             CompareImages();
+        }
+
+        [Fact]
+        public async Task PushOpacityMask_Luminance_Differs_From_Alpha()
+        {
+            // A red square masked by a horizontal black-to-white gradient.
+            // Alpha mode: mask alpha is constant 1, so the red passes through unchanged.
+            // Luminance mode: mask RGB→alpha goes from black (0) to white (1), so the
+            // result fades from transparent on the left to opaque red on the right.
+            var mask = new ImmutableLinearGradientBrush(
+                new[]
+                {
+                    new ImmutableGradientStop(0, Colors.Black),
+                    new ImmutableGradientStop(1, Colors.White)
+                },
+                startPoint: new RelativePoint(0, 0.5, RelativeUnit.Relative),
+                endPoint: new RelativePoint(1, 0.5, RelativeUnit.Relative));
+
+            var target = new DelegateRenderer((control, context) =>
+            {
+                // White background so the difference is visible.
+                context.FillRectangle(Brushes.White, new Rect(0, 0, 200, 100));
+
+                using (context.PushOpacityMask(mask, new Rect(10, 10, 80, 80), MaskType.Luminance))
+                    context.FillRectangle(Brushes.Red, new Rect(10, 10, 80, 80));
+
+                using (context.PushOpacityMask(mask, new Rect(110, 10, 80, 80), MaskType.Alpha))
+                    context.FillRectangle(Brushes.Red, new Rect(110, 10, 80, 80));
+            })
+            {
+                Width = 200, Height = 100
+            };
+
+            await RenderToFile(target);
+            CompareImages(skipImmediate: true);
+        }
+
+        private sealed class DelegateRenderer : Control
+        {
+            private readonly Action<DelegateRenderer, DrawingContext> _render;
+
+            public DelegateRenderer(Action<DelegateRenderer, DrawingContext> render) => _render = render;
+
+            public override void Render(DrawingContext context) => _render(this, context);
         }
     }
 }

@@ -193,12 +193,13 @@ internal partial class RenderDataStream : IDisposable
         EnterScope();
     }
 
-    public void PushOpacityMask(IBrush? serverBrush, Rect bounds)
+    public void PushOpacityMask(IBrush? serverBrush, Rect bounds, MaskType maskType = MaskType.Alpha)
     {
         _writer.WritePayload(new PushOpacityMaskPayload
         {
             Brush = _resources.Intern(serverBrush),
-            Bounds = bounds
+            Bounds = bounds,
+            MaskType = maskType
         });
         EnterScope();
     }
