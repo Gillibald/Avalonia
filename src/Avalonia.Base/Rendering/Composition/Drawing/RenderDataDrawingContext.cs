@@ -476,6 +476,39 @@ internal class RenderDataDrawingContext : DrawingContext
         PushedScope(before);
     }
 
+    protected override void PushLayerCore(LayerOptions options)
+    {
+        if (options.IsPassthrough)
+        {
+            PushedNoOpScope();
+            return;
+        }
+
+        // The recorded scope replays on the render thread and is not registered
+        // as a composition resource, so the effect must be captured as an
+        // immutable snapshot regardless of the context mode.
+        IImmutableEffect? effect = null;
+        if (options.Effect is { } sourceEffect)
+        {
+            effect = sourceEffect as IImmutableEffect
+                ?? (sourceEffect is IMutableEffect
+                    ? sourceEffect.ToImmutable()
+                    : throw new InvalidOperationException(
+                        sourceEffect.GetType() + " cannot be recorded. LayerOptions.Effect must be an " +
+                        "immutable effect or a mutable effect that supports snapshotting."));
+        }
+
+        var before = Stream.OpcodeLength;
+        Stream.PushLayer(options.Bounds, options.EffectiveOpacity, options.EffectiveBlendMode,
+            options.Isolate, effect);
+        // A layer with an effect produces output even over empty content (a
+        // source-generating filter fills the layer), so it must survive
+        // empty-scope elision.
+        PushedScope(before, keepWhenEmpty: effect != null);
+    }
+
+    protected override void PopLayerCore() => PopCore();
+
     protected override void PopClipCore() => PopCore();
 
     protected override void PopGeometryClipCore() => PopCore();

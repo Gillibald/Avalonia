@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using Avalonia.Media.Imaging;
 using Avalonia.Metadata;
 using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
@@ -441,6 +442,35 @@ namespace Avalonia.Media
 
             /// <inheritdoc />
             protected override void PopEffectCore() => Pop();
+
+            protected override void PushLayerCore(LayerOptions options)
+            {
+                // DrawingGroup doesn't preserve layer semantics (blend mode,
+                // effect, layer-opacity) in its graph representation. Degrade
+                // to per-primitive opacity so children at least fade if that's
+                // what the caller wanted; other aspects are dropped.
+                if (options.EffectiveBlendMode != BitmapBlendingMode.SourceOver
+                    || options.Isolate
+                    || options.Effect != null)
+                {
+                    CompositingFallbackWarnings.Log(CompositingFallback.DrawingGroupLayer, this,
+                        "DrawingGroup cannot represent a layer's blend mode, isolation or effect; " +
+                        "they are dropped and only the layer's opacity is kept.");
+                }
+
+                if (options.EffectiveOpacity < 1.0)
+                {
+                    var drawingGroup = PushNewDrawingGroup();
+                    drawingGroup.Opacity = options.EffectiveOpacity;
+                }
+                else
+                {
+                    // Still need a matching Push so Pop balances.
+                    PushNewDrawingGroup();
+                }
+            }
+
+            protected override void PopLayerCore() => Pop();
 
             /// <summary>
             /// Creates a new DrawingGroup for a Push* call by setting the

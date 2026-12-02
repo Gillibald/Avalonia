@@ -10,6 +10,8 @@ namespace Avalonia.Media;
 internal enum CompositingFallback
 {
     LuminanceMask,
+    LayerBlendMode,
+    DrawingGroupLayer,
 }
 
 /// <summary>

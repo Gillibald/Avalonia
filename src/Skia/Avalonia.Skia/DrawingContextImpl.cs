@@ -20,7 +20,8 @@ namespace Avalonia.Skia
         IDrawingContextWithAcrylicLikeSupport,
         IDrawingContextImplWithEffects,
         IDrawingContextImplWithBackdropSupport,
-        IDrawingContextImplWithLuminanceMask
+        IDrawingContextImplWithLuminanceMask,
+        IDrawingContextImplWithLayers
     {
         private IDisposable?[]? _disposables;
         // TODO: Get rid of this value, it's currently used to calculate intermediate sizes for tile brushes
