@@ -119,6 +119,12 @@ namespace Avalonia.Media
         internal IFontManagerImpl PlatformImpl { get; }
 
         /// <summary>
+        /// Gets the registry of the font file data the application's faces share. It holds no reference
+        /// of its own, so it needs no disposal.
+        /// </summary>
+        internal FontFileCache FileCache { get; } = new();
+
+        /// <summary>
         ///     Tries to get a glyph typeface for specified typeface.
         /// </summary>
         /// <param name="typeface">The typeface.</param>
