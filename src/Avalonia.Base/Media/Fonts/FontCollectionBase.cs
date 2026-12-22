@@ -58,6 +58,20 @@ namespace Avalonia.Media.Fonts
             => TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, Script.Unknown, out match);
 
         /// <summary>
+        /// Character-to-typeface match that also returns the matched face where the collection knows it.
+        /// A lookup of <paramref name="match"/> can find another face of the family, one that does not
+        /// have the character.
+        /// </summary>
+        internal virtual bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
+            string? familyName, CultureInfo? culture, Script shapingScript, out Typeface match,
+            out GlyphTypeface? glyphTypeface)
+        {
+            glyphTypeface = null;
+
+            return TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, shapingScript, out match);
+        }
+
+        /// <summary>
         /// Character-to-typeface match with an optional shaping-capability constraint. When
         /// <paramref name="shapingScript"/> is a complex script, only candidates that can shape it
         /// (<see cref="GlyphTypeface.CanShapeScript"/>) are considered; <see cref="Script.Unknown"/>
@@ -318,13 +332,18 @@ namespace Avalonia.Media.Fonts
 
         private Typeface BuildTypefaceWithSynthesis(GlyphTypeface glyphTypeface, FontCollectionKey requestedKey)
         {
+            var matchedKey = glyphTypeface.ToFontCollectionKey();
+
             // The fallback search already found a font face that maps the codepoint. Synthesis
             // (re-loading the stream with FontSimulations) is unsafe here: with .ttc collections
             // the platform may resolve a different face from the same stream (e.g. asking for an
             // oblique simulation of "Yu Gothic UI" returns "Yu Gothic Medium"). Accept the matched
             // glyph typeface as-is and pre-cache it under the requested key so later
             // GlyphTypeface lookups via the returned Typeface short-circuit through the cache.
-            TryAddGlyphTypeface(glyphTypeface.FamilyName, requestedKey, glyphTypeface);
+            if (matchedKey != requestedKey)
+            {
+                TryAddGlyphTypeface(glyphTypeface.FamilyName, requestedKey, glyphTypeface);
+            }
 
             return new Typeface(
                 new FontFamily(null, Key.AbsoluteUri + "#" + glyphTypeface.FamilyName),

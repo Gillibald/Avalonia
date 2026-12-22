@@ -102,9 +102,17 @@ namespace Avalonia.Media.TextFormatting
             return !Equals(left, right);
         }
         
-        internal TextRunProperties WithTypeface(Typeface typeface)
+        /// <summary>
+        /// Creates a copy with another typeface, drawn with the given glyph typeface.
+        /// </summary>
+        /// <remarks>
+        /// The glyph typeface is not looked up from the typeface: a face matched for a character can
+        /// differ from the one its family has for the same properties.
+        /// </remarks>
+        internal TextRunProperties WithTypeface(Typeface typeface, GlyphTypeface glyphTypeface)
         {
-            if (this is GenericTextRunProperties other && other.Typeface == typeface)
+            if (this is GenericTextRunProperties other && other.Typeface == typeface &&
+                ReferenceEquals(CachedGlyphTypeface, glyphTypeface))
                 return this;
 
             return new GenericTextRunProperties(
@@ -115,7 +123,10 @@ namespace Avalonia.Media.TextFormatting
                 BackgroundBrush,
                 BaselineAlignment,
                 CultureInfo,
-                FontFeatures);
+                FontFeatures)
+            {
+                _cachedGlyphTypeFace = glyphTypeface
+            };
         }
     }
 }

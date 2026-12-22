@@ -205,7 +205,8 @@ namespace Avalonia.Media.TextFormatting
                             requireFullCluster, allowSymbolAlias: false, out count, out script))
                     {
                         return new UnshapedTextRun(text.Slice(0, count),
-                            defaultProperties.WithTypeface(previousTypeface!.Value), biDiLevel, script);
+                            defaultProperties.WithTypeface(previousTypeface!.Value, previousGlyphTypeface), biDiLevel,
+                            script);
                     }
 
                     // Resolve the fallback once, after the primary/previous probes fail. It is keyed on
@@ -220,7 +221,7 @@ namespace Avalonia.Media.TextFormatting
 
                         if (fontManager.TryMatchCharacter(fallbackCodepoint, defaultTypeface.Style, defaultTypeface.Weight,
                                 defaultTypeface.Stretch, defaultTypeface.FontFamily, defaultProperties.CultureInfo,
-                                shapingConstraint, out fallbackTypeface))
+                                shapingConstraint, out fallbackTypeface, out fallbackGlyphTypeface))
                         {
                             // Variations follow the text, not the font: the matched fallback
                             // family renders at the same axis values the primary typeface
@@ -229,9 +230,12 @@ namespace Avalonia.Media.TextFormatting
                             {
                                 fallbackTypeface = new Typeface(fallbackTypeface.FontFamily, fallbackTypeface.Style,
                                     fallbackTypeface.Weight, fallbackTypeface.Stretch, fallbackVariations);
+
+                                fallbackGlyphTypeface = fallbackGlyphTypeface?.WithVariations(fallbackVariations);
                             }
 
-                            if (!fontManager.TryGetGlyphTypeface(fallbackTypeface, out fallbackGlyphTypeface))
+                            if (fallbackGlyphTypeface is null &&
+                                !fontManager.TryGetGlyphTypeface(fallbackTypeface, out fallbackGlyphTypeface))
                             {
                                 // The platform matched a fallback family but its glyph typeface could not
                                 // be loaded; the cluster degrades to .notdef. Surface it for diagnosis.
@@ -255,7 +259,7 @@ namespace Avalonia.Media.TextFormatting
                             requireFullCluster, fallbackUsesSymbolAlias, out count, out script))
                     {
                         return new UnshapedTextRun(text.Slice(0, count),
-                            defaultProperties.WithTypeface(fallbackTypeface), biDiLevel, script);
+                            defaultProperties.WithTypeface(fallbackTypeface, fallbackGlyphTypeface), biDiLevel, script);
                     }
                 }
             }
