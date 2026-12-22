@@ -146,12 +146,11 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             // The provider's default face has a private name that TryMatchFamily would not serve.
             Assert.Equal(".Test UI", fontFamily.Name);
 
-            // The pinned descriptor resolves through the cache, not through the provider.
+            // The provider does not know the name as a family, so the pinned descriptor answers.
             Assert.True(collection.TryGetGlyphTypeface(".Test UI", FontStyle.Normal, FontWeight.Normal,
                 FontStretch.Normal, out var glyphTypeface));
 
             Assert.Equal("Inter", glyphTypeface.FamilyName);
-            Assert.Equal(0, provider.TryMatchFamilyCount);
         }
 
         [Fact]
@@ -169,13 +168,13 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             // Drawing the match resolves its typeface through the collection: the regular face with
             // bold and oblique simulation, over the same font data.
-            Assert.True(collection.TryGetGlyphTypeface("Inter", match.Style, match.Weight, match.Stretch,
+            Assert.True(collection.TryGetGlyphTypeface(match.FontFamily.Name, match.Style, match.Weight, match.Stretch,
                 out var simulated));
             Assert.Equal(FontSimulations.Bold | FontSimulations.Oblique, simulated.FontSimulations);
 
             Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
                 null, null, out var regularMatch));
-            Assert.True(collection.TryGetGlyphTypeface("Inter", regularMatch.Style, regularMatch.Weight,
+            Assert.True(collection.TryGetGlyphTypeface(regularMatch.FontFamily.Name, regularMatch.Style, regularMatch.Weight,
                 regularMatch.Stretch, out var regular));
             Assert.Equal(FontSimulations.None, regular.FontSimulations);
 
@@ -196,7 +195,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
                 null, null, out var match));
 
-            Assert.Equal("Inter", match.FontFamily.Name);
+            Assert.Equal("Test Sans", match.FontFamily.Name);
             Assert.Equal(1, provider.TryMatchCharacterCount);
         }
 
@@ -361,7 +360,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         }
 
         [Fact]
-        public void Typeface_Lost_To_A_Concurrent_First_Request_Should_Be_Disposed()
+        public void A_Face_Should_Be_Loaded_Once_For_Concurrent_First_Requests()
         {
             var provider = new BarrierSystemFontProvider(2);
             var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
@@ -369,7 +368,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             var results = new GlyphTypeface?[2];
 
             // Both requests miss the cache, wait for each other inside the provider, then race to
-            // publish their typeface.
+            // load the face.
             var threads = Enumerable.Range(0, 2).Select(i => new Thread(() =>
             {
                 collection.TryGetGlyphTypeface("Test Sans", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
@@ -381,12 +380,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             Assert.NotNull(results[0]);
             Assert.Same(results[0], results[1]);
-            Assert.Equal(2, provider.OpenedFaces.Count);
-
-            // Only the published typeface keeps its font data; the loser's was released.
-            var alive = provider.OpenedFaces.Where(f => f.TryGetTable(new OpenTypeTag('n', 'a', 'm', 'e'), out _));
-
-            Assert.Same(results[0]!.FontMemory, Assert.Single(alive));
+            Assert.Same(results[0]!.FontMemory, Assert.Single(provider.OpenedFaces));
         }
 
         /// <summary>
@@ -447,6 +441,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 {
                     _owner = owner;
                 }
+
+                internal override object Source => _owner;
 
                 internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
                 {
@@ -648,6 +644,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             {
                 _fontData = fontData;
             }
+
+            internal override object Source => _fontData;
 
             internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {

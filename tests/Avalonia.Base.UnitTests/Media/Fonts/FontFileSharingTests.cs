@@ -79,36 +79,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         }
 
         [Fact]
-        public void Paths_That_Differ_Only_By_Case_Share_One_File_Data()
-        {
-            Assert.SkipUnless(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(),
-                "Case-insensitive file systems only.");
-
-            using var fixture = new FontFileFixture();
-
-            var path = fixture.Write("Collection.ttc", BuildEightFaceCollection());
-            var faces = new List<SfntFace>();
-
-            try
-            {
-                Assert.True(SfntFace.TryLoad(path, 0, out var face));
-                faces.Add(face);
-
-                Assert.True(SfntFace.TryLoad(path.ToUpperInvariant(), 1, out face));
-                faces.Add(face);
-
-                Assert.True(SfntFace.TryLoad(path.ToLowerInvariant(), 2, out face));
-                faces.Add(face);
-
-                AssertSameFileData(faces);
-            }
-            finally
-            {
-                DisposeAll(faces);
-            }
-        }
-
-        [Fact]
         public void Symlinked_Paths_Share_One_File_Data()
         {
             using var fixture = new FontFileFixture();

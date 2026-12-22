@@ -589,6 +589,9 @@ namespace Avalonia.Skia.UnitTests.Media
         {
             using (Start())
             {
+                AvaloniaLocator.CurrentMutable.Bind<GlyphRasterizationOptions>().ToConstant(
+                    new GlyphRasterizationOptions { TextRasterizationMode = TextRasterizationMode.Backend });
+
                 var typeface = new Typeface("resm:Avalonia.Skia.UnitTests.Assets?assembly=Avalonia.Skia.UnitTests#Inter");
                 var options = new TextShaperOptions(typeface.GlyphTypeface, 14);
                 var shapedBuffer = TextShaper.Current.ShapeText("ABC", options);

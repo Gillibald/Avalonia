@@ -1,6 +1,6 @@
 using System;
 using System.Reflection;
-using System.Runtime.InteropServices;
+using System.Linq;
 using Avalonia.Media;
 using Avalonia.LinuxFramebuffer;
 using Avalonia.Media.Fonts;
@@ -126,11 +126,17 @@ namespace Avalonia.Skia.UnitTests.Media
                 Assert.True(fontManager.SystemFonts.TryGetGlyphTypeface(familyName, FontStyle.Normal,
                     FontWeight.Normal, FontStretch.Normal, out var glyphTypeface));
 
-                var face = Assert.IsType<SfntFace>(glyphTypeface.FontMemory);
+                if (glyphTypeface.FontMemory is not SfntFace face)
+                {
+                    Assert.IsType<SkiaFontMemory>(glyphTypeface.FontMemory);
 
-                Assert.True(face.TryGetFontFileData(out var data, out _));
+                    return false;
+                }
 
-                return MemoryMarshal.TryGetMemoryManager<byte, FontFileMemory>(data, out _);
+                Assert.True(face.TryGetFontFileData(out _, out _));
+
+                // Font files are shared by path, font data without a file by its content.
+                return FontFileCache.GetSnapshot().Any(x => x.Key is string);
             }
             finally
             {

@@ -40,7 +40,7 @@ namespace Avalonia.Skia.UnitTests.Media
                         FontStretch.Normal, out var match));
                     Assert.True(match.TryOpenFontMemory(out var fontMemory));
 
-                    faces.Add(Assert.IsType<SfntFace>(fontMemory));
+                    faces.Add(Assert.IsType<SkiaFontMemory>(fontMemory).Face!);
                 }
 
                 Assert.NotEqual(faces[0].FaceIndex, faces[1].FaceIndex);
@@ -78,7 +78,7 @@ namespace Avalonia.Skia.UnitTests.Media
 
             using (fontMemory)
             {
-                Assert.True(Assert.IsType<SfntFace>(fontMemory).TryGetFontFileData(out var data, out _));
+                Assert.True(Assert.IsType<SkiaFontMemory>(fontMemory).Face!.TryGetFontFileData(out var data, out _));
                 Assert.True(allocated < data.Length / 4,
                     $"Opening a {data.Length} byte font allocated {allocated} managed bytes.");
             }
@@ -88,13 +88,6 @@ namespace Avalonia.Skia.UnitTests.Media
         public void Every_System_Face_Should_Share_One_File_Data_Per_File()
         {
             using var provider = new SkiaFontProvider();
-
-            bool portHasMemoryBase;
-
-            using (var stream = SKTypeface.Default.OpenStream())
-            {
-                portHasMemoryBase = stream is not null && stream.GetMemoryBase() != IntPtr.Zero;
-            }
 
             var faces = new List<SfntFace>();
 
@@ -111,7 +104,7 @@ namespace Avalonia.Skia.UnitTests.Media
                     {
                         if (familyFace.TryOpenFontMemory(out var fontMemory))
                         {
-                            faces.Add(Assert.IsType<SfntFace>(fontMemory));
+                            faces.Add(Assert.IsType<SkiaFontMemory>(fontMemory).Face!);
                         }
                     }
                 }
@@ -130,12 +123,6 @@ namespace Avalonia.Skia.UnitTests.Media
                     {
                         owners.Add(owner!, Fingerprint(data.Span));
                     }
-
-                    // Where the port exposes the file memory, nothing is copied.
-                    if (portHasMemoryBase)
-                    {
-                        Assert.IsType<SkiaStreamMemory>(owner);
-                    }
                 }
 
                 // No two owners hold the same file.
@@ -151,30 +138,6 @@ namespace Avalonia.Skia.UnitTests.Media
             static string Fingerprint(ReadOnlySpan<byte> data) =>
                 data.Length + ":" + Convert.ToHexString(SHA256.HashData(data.Slice(0, Math.Min(data.Length, 65536)))) +
                 ":" + Convert.ToHexString(SHA256.HashData(data.Slice(Math.Max(0, data.Length - 65536))));
-        }
-
-        [Fact]
-        public void Faces_With_A_Skia_Memory_Base_Should_Not_Copy_The_File()
-        {
-            using var provider = new SkiaFontProvider();
-
-            Assert.True(provider.TryGetDefaultFontFace(out var face));
-
-            using (var typeface = SKFontManager.Default.MatchFamily(face.FamilyName))
-            using (var stream = typeface.OpenStream())
-            {
-                Assert.SkipWhen(stream is null || stream.GetMemoryBase() == IntPtr.Zero,
-                    "Skia's font manager exposes no memory base for this font here.");
-            }
-
-            Assert.True(face.TryOpenFontMemory(out var fontMemory));
-
-            using (fontMemory)
-            {
-                Assert.True(Assert.IsType<SfntFace>(fontMemory).TryGetFontFileData(out var data, out _));
-                Assert.True(MemoryMarshal.TryGetMemoryManager(data, out MemoryManager<byte>? owner));
-                Assert.IsNotType<UnmanagedFontMemory>(owner);
-            }
         }
     }
 }

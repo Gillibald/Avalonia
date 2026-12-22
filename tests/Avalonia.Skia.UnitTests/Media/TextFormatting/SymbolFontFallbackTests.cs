@@ -224,6 +224,13 @@ namespace Avalonia.Skia.UnitTests.Media.TextFormatting
             }
 
             public override Uri Key => FontManager.SystemFontsKey;
+
+            public override bool TryGetDefaultFontFamily([NotNullWhen(true)] out FontFamily? fontFamily)
+            {
+                fontFamily = new FontFamily(TextFamily);
+
+                return true;
+            }
         }
 
         private sealed class PlatformFallbackCollection(GlyphTypeface match) : FontCollectionBase

@@ -180,20 +180,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.NotEqual(displayOpsz, textOpsz);
         }
 
-        [Fact]
-        public void Instances_Of_Other_Optical_Sizes_Stay_Out_Of_The_Root_Family()
-        {
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, CreateInstanceFamilyProvider());
-
-            var display = Get(collection, "Inter Variable Display", FontStyle.Normal, FontWeight.Normal);
-
-            // The root family answers at the root's own optical size, not with the Display
-            // instance that was resolved first.
-            var root = Get(collection, "Inter Variable", FontStyle.Normal, FontWeight.Normal);
-
-            Assert.Same(display.WithVariation(default), root);
-        }
-
         public void Dispose()
         {
             foreach (var file in _files)

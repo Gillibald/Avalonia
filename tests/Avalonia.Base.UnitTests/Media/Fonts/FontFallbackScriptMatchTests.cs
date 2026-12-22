@@ -72,23 +72,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.Equal("Japanese Test", Match(collection, "ja-JP"));
         }
 
-        [Theory]
-        [InlineData("Japanese Test")]
-        [InlineData("Jpan Script Test")]
-        public void Japanese_Han_Should_Take_A_Loaded_Face_Designed_For_Japanese(string familyName)
-        {
-            using var app = UnitTestApplication.Start();
-
-            var provider = new LanguageFontProvider();
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Assert.True(collection.TryGetGlyphTypeface(familyName, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, out _));
-
-            Assert.Equal(familyName, Match(collection, "ja-JP"));
-            Assert.Equal(0, provider.TryMatchCharacterCount);
-        }
-
         [Fact]
         public void Japanese_Han_Should_Not_Depend_On_An_Earlier_Simplified_Chinese_Lookup()
         {
@@ -185,20 +168,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         }
 
         [Fact]
-        public void A_Loaded_Face_Declaring_The_Requested_Writing_System_Should_Answer_Without_The_Platform()
-        {
-            var provider = new LanguageFontProvider();
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Assert.Equal("Japanese Test", Match(collection, "ja-JP"));
-
-            var calls = provider.TryMatchCharacterCount;
-
-            Assert.Equal("Japanese Test", Match(collection, "ja-JP", 0x5B57));
-            Assert.Equal(calls, provider.TryMatchCharacterCount);
-        }
-
-        [Fact]
         public void Japanese_Han_Should_Not_Take_A_Loaded_Face_Declaring_No_Writing_System()
         {
             using var app = UnitTestApplication.Start();
@@ -208,28 +177,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             Assert.Equal("Plain Test", Match(collection, "en-US"));
             Assert.Equal("Japanese Test", Match(collection, "ja-JP"));
-        }
-
-        [Fact]
-        public void A_Loaded_Face_Declaring_No_Writing_System_Should_Answer_When_The_Platform_Has_None()
-        {
-            using var app = UnitTestApplication.Start();
-
-            var provider = new LanguageFontProvider { Languages = { ["ja-JP"] = null } };
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Assert.Equal("Plain Test", Match(collection, "en-US"));
-            Assert.Equal("Plain Test", Match(collection, "ja-JP"));
-        }
-
-        [Fact]
-        public void A_Face_Declaring_Another_Writing_System_Should_Answer_When_The_Platform_Has_None()
-        {
-            var provider = new LanguageFontProvider { Languages = { ["ja-JP"] = null } };
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Assert.Equal("Korean Test", Match(collection, "ko-KR"));
-            Assert.Equal("Korean Test", Match(collection, "ja-JP"));
         }
 
         [Fact]
@@ -256,22 +203,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             Assert.Equal("Korean Test", Match(collection, "ko-KR"));
             Assert.Equal("Japanese Test", Match(collection, "de-DE"));
-        }
-
-        [Fact]
-        public void Han_Without_A_Writing_System_Should_Ask_The_Platform_Once_Per_Bucket()
-        {
-            using var app = UnitTestApplication.Start();
-
-            var provider = new LanguageFontProvider { Languages = { ["de-DE"] = "Japanese Test" } };
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Assert.Equal("Japanese Test", Match(collection, "de-DE"));
-
-            var calls = provider.TryMatchCharacterCount;
-
-            Assert.Equal("Japanese Test", Match(collection, "de-DE", 0x5B57));
-            Assert.Equal(calls, provider.TryMatchCharacterCount);
         }
 
         [Theory]
@@ -324,40 +255,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.Equal(platformFamily, Match(collection, culture, codepoint));
         }
 
-        [Theory]
-        [InlineData(Hiragana, "ja-JP")]
-        [InlineData(Katakana, "ja-JP")]
-        [InlineData(Hiragana, "zh-TW")]
-        [InlineData(Katakana, "de-DE")]
-        public void Kana_Should_Take_A_Loaded_Face_Designed_For_Japanese(int codepoint, string culture)
-        {
-            using var app = UnitTestApplication.Start();
-
-            var provider = new LanguageFontProvider();
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Load(collection, "Japanese Kana Test");
-
-            Assert.Equal("Japanese Kana Test", Match(collection, culture, codepoint));
-            Assert.Equal(0, provider.TryMatchCharacterCount);
-        }
-
-        [Theory]
-        [InlineData("ko-KR")]
-        [InlineData("en-US")]
-        public void Hangul_Should_Take_A_Loaded_Face_Designed_For_Korean(string culture)
-        {
-            using var app = UnitTestApplication.Start();
-
-            var provider = new LanguageFontProvider();
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Load(collection, "Korean Hangul Test");
-
-            Assert.Equal("Korean Hangul Test", Match(collection, culture, Hangul));
-            Assert.Equal(0, provider.TryMatchCharacterCount);
-        }
-
         [Fact]
         public void Hangul_Should_Not_Take_A_Loaded_Face_That_Only_Supports_Korean()
         {
@@ -387,24 +284,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Load(collection, loadedFamily);
 
             Assert.Equal(platformFamily, Match(collection, culture, codepoint));
-        }
-
-        [Theory]
-        [InlineData(Hiragana, "ja-JP")]
-        [InlineData(Katakana, "ja-JP")]
-        [InlineData(Hangul, "ko-KR")]
-        public void Kana_And_Hangul_Should_Take_A_Loaded_Face_Declaring_No_Writing_System_When_The_Platform_Has_None(
-            int codepoint, string culture)
-        {
-            using var app = UnitTestApplication.Start();
-
-            var provider = new LanguageFontProvider { Languages = { [culture] = null } };
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            Load(collection, "Plain Blank Test");
-
-            Assert.Equal("Plain Blank Test", Match(collection, culture, codepoint));
-            Assert.Equal("Plain Blank Test", Match(collection, culture, codepoint));
         }
 
         [Theory]

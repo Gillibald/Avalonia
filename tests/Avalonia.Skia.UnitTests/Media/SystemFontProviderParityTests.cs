@@ -190,7 +190,7 @@ namespace Avalonia.Skia.UnitTests.Media
 
                 using (fontMemory)
                 {
-                    var sfntFace = Assert.IsType<SfntFace>(fontMemory);
+                    var sfntFace = Assert.IsType<SfntFace>((fontMemory as SkiaFontMemory)?.Face ?? fontMemory);
 
                     Assert.True(sfntFace.TryGetFontFileData(out var data, out var faceIndex));
 

@@ -125,8 +125,7 @@ namespace Avalonia.Media.Fonts
             }
 
             // The platform can name its default font with a private name it does not match families by.
-            if (TryGetDefaultFontFamily(out _) && _defaultFace is { } defaultFace &&
-                string.Equals(defaultFace.FamilyName, familyName, StringComparison.OrdinalIgnoreCase) &&
+            if (TryGetDefaultFace(familyName, out var defaultFace) &&
                 TryGetOrAddFace(defaultFace, key, out glyphTypeface))
             {
                 _matchedFaces.TryAdd((familyName, key), glyphTypeface);
@@ -187,9 +186,29 @@ namespace Avalonia.Media.Fonts
             // Only the requested name and properties get the answer. The names inside the font file and
             // the platform's own name for the family are requests the provider can answer with another
             // face.
-            TryAddGlyphTypeface(familyName, key, glyphTypeface);
+            return AddAnswer(familyName, key, ref glyphTypeface);
+        }
+
+        /// <summary>
+        /// Caches the face that answers a request, or takes the one another thread cached for it first.
+        /// </summary>
+        private bool AddAnswer(string familyName, FontCollectionKey key, ref GlyphTypeface glyphTypeface)
+        {
+            if (!TryAddGlyphTypeface(familyName, key, glyphTypeface) &&
+                _glyphTypefaceCache.TryGetValue(familyName, out var glyphTypefaces) &&
+                glyphTypefaces.TryGetValue(key, out var existing) && existing is not null)
+            {
+                glyphTypeface = existing;
+            }
 
             return true;
+        }
+
+        private bool TryGetDefaultFace(string familyName, [NotNullWhen(true)] out SystemFontFace? face)
+        {
+            face = TryGetDefaultFontFamily(out _) ? _defaultFace : null;
+
+            return face is not null && string.Equals(face.FamilyName, familyName, StringComparison.OrdinalIgnoreCase);
         }
 
         public override bool TryGetFamilyTypefaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<Typeface>? familyTypefaces)

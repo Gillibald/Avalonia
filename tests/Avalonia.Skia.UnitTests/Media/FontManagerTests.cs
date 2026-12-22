@@ -571,8 +571,8 @@ namespace Avalonia.Skia.UnitTests.Media
                     Assert.Equal(FontSimulations.None, regular.FontSimulations);
                     Assert.Equal(FontStyle.Normal, regular.Style);
 
-                    var italicFace = Assert.IsType<SfntFace>(italic.FontMemory);
-                    var regularFace = Assert.IsType<SfntFace>(regular.FontMemory);
+                    var italicFace = Assert.IsType<SkiaFontMemory>(italic.FontMemory).Face!;
+                    var regularFace = Assert.IsType<SkiaFontMemory>(regular.FontMemory).Face!;
 
                     Assert.Equal(regularFace.FaceIndex, italicFace.FaceIndex);
                     Assert.True(italicFace.TryGetFontFileData(out var italicData, out _));

@@ -30,9 +30,9 @@ namespace Avalonia.Skia.UnitTests.Media
 
                 Assert.True(fontCollection.GlyphTypefaceCache.TryGetValue("Arial", out var glyphTypefaces));
 
-                Assert.Equal(2, glyphTypefaces.Count);
-
-                Assert.True(glyphTypefaces.ContainsKey(new FontCollectionKey(FontStyle.Normal, FontWeight.Black, FontStretch.Normal)));
+                // Only the request gets the answer; the Black face it came from is a request of its own.
+                Assert.Equal(new FontCollectionKey(FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal),
+                    Assert.Single(glyphTypefaces).Key);
 
                 fontCollection.TryGetGlyphTypeface("Arial", FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal, out var otherGlyphTypeface);
 

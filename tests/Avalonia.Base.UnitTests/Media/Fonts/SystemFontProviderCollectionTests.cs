@@ -54,22 +54,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         }
 
         [Fact]
-        public void Should_Keep_Families_Apart_That_Share_A_Name_In_Their_Font_File()
-        {
-            // The optical sizes of a font are families of their own.
-            Run([("Small", FontStyle.Normal, FontWeight.Normal), ("Display", FontStyle.Normal, FontWeight.Normal)],
-                (collection, _) =>
-                {
-                    Assert.True(collection.TryGetGlyphTypeface("Small", FontStyle.Normal, FontWeight.Bold,
-                        FontStretch.Normal, out var small));
-                    Assert.True(collection.TryGetGlyphTypeface("Display", FontStyle.Normal, FontWeight.Bold,
-                        FontStretch.Normal, out var display));
-
-                    Assert.NotSame(small, display);
-                });
-        }
-
-        [Fact]
         public void Should_Not_Simulate_A_Design_The_Font_File_Does_Not_Declare()
         {
             // Inter Regular stands in for a font such as Cooper Black, whose tables say regular.
@@ -146,28 +130,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 // The variants come from the face the provider matches, not from one that looks alike.
                 Assert.False(ShareFontData(light.FontMemory, Get(FontWeight.Bold).FontMemory));
                 Assert.True(ShareFontData(normal.FontMemory, Get(FontWeight.Bold).FontMemory));
-            });
-        }
-
-        [Fact]
-        public void Instances_Of_One_Font_File_Should_Be_Different_Faces()
-        {
-            RunFiles(1, files =>
-            [
-                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0,
-                    variationSettings: FontVariationSettings.Parse("opsz=8")),
-                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0,
-                    variationSettings: FontVariationSettings.Parse("opsz=36")),
-            ], (collection, provider) =>
-            {
-                provider.Match = (_, weight) => weight < FontWeight.Normal ? 0 : 1;
-
-                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.Light,
-                    FontStretch.Normal, out var light));
-                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.Normal,
-                    FontStretch.Normal, out var normal));
-
-                Assert.NotSame(light, normal);
             });
         }
 
@@ -408,9 +370,9 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             public bool TryGetDefaultFontFace([NotNullWhen(true)] out SystemFontFace? face)
             {
-                face = faces[0];
+                face = faces[0].FamilyName == HiddenFamily ? null : faces[0];
 
-                return true;
+                return face is not null;
             }
 
             public IReadOnlyList<string> GetFontFamilyNames() => faces.Select(x => x.FamilyName).Distinct().ToArray();

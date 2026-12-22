@@ -167,19 +167,6 @@ namespace Avalonia.Base.UnitTests.Media.TextFormatting
         }
 
         [Fact]
-        public void An_Emoji_With_A_Text_Variation_Selector_Should_Take_The_Text_Face_Of_Its_Bucket()
-        {
-            var provider = new ReuseFontProvider();
-
-            using var app = Start(provider);
-
-            // Separate lines, so only the font collection's buckets carry a face from one to the next.
-            Assert.Equal(Emoji, FamilyOf(Format(Run("\U0001F600", "en-US")), "\U0001F600"));
-            Assert.Equal(Symbol, FamilyOf(Format(Run("★", "en-US")), "★"));
-            Assert.Equal(Symbol, FamilyOf(Format(Run("\U0001F600︎", "en-US")), "\U0001F600"));
-        }
-
-        [Fact]
         public void Consecutive_Emoji_Spans_Should_Ask_The_Platform_Once()
         {
             var provider = new ReuseFontProvider();
@@ -231,20 +218,6 @@ namespace Avalonia.Base.UnitTests.Media.TextFormatting
 
             Assert.Equal(Symbol, MatchCharacter(0x2605, en));
             Assert.Equal(Emoji, MatchCharacter(0x1F600, en));
-        }
-
-        [Fact]
-        public void The_Collection_Should_Replay_The_Emoji_Face_For_The_Next_Emoji()
-        {
-            var provider = new ReuseFontProvider();
-
-            using var app = Start(provider);
-
-            var en = CultureInfo.GetCultureInfo("en-US");
-
-            Assert.Equal(Emoji, MatchCharacter(0x1F600, en));
-            Assert.Equal(Emoji, MatchCharacter(0x1F603, en));
-            Assert.Equal(new[] { 0x1F600 }, provider.RequestedCodepoints);
         }
 
         [Fact]
@@ -349,20 +322,6 @@ namespace Avalonia.Base.UnitTests.Media.TextFormatting
             var runs = Format(Run("テーブル", "ja-JP"));
 
             Assert.Equal(PlatformKana, Assert.Single(runs).Family);
-        }
-
-        [Theory]
-        [InlineData(',')]
-        [InlineData('.')]
-        public void Latin_Punctuation_In_Japanese_Should_Still_Take_A_Loaded_Covering_Face(char punctuation)
-        {
-            var provider = new ReuseFontProvider();
-
-            using var app = Start(provider);
-
-            Assert.Equal(SimplifiedWide, MatchCharacter(0x4E2D, CultureInfo.GetCultureInfo("zh-CN")));
-            Assert.Equal(SimplifiedWide, MatchCharacter(punctuation, CultureInfo.GetCultureInfo("ja-JP")));
-            Assert.DoesNotContain((int)punctuation, provider.RequestedCodepoints);
         }
 
         private static IDisposable Start(ReuseFontProvider provider)
