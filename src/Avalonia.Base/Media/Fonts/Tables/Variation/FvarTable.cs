@@ -8,6 +8,20 @@ using Avalonia.Media.Fonts.Tables.Name;
 namespace Avalonia.Media.Fonts.Tables.Variation
 {
     /// <summary>
+    /// Tags of the registered design-variation axes that map onto font matching properties.
+    /// </summary>
+    /// <remarks>
+    /// They are not fields of <see cref="GlyphTypeface"/>, because reading a static field there looks up
+    /// the render interface, which fails for a typeface that is created without an application.
+    /// </remarks>
+    internal static class FvarAxisTags
+    {
+        public static readonly OpenTypeTag Weight = OpenTypeTag.Parse("wght");
+        public static readonly OpenTypeTag Width = OpenTypeTag.Parse("wdth");
+        public static readonly OpenTypeTag OpticalSize = OpenTypeTag.Parse("opsz");
+    }
+
+    /// <summary>
     /// Parses the OpenType 'fvar' (font variations) table. Provides the variation axis
     /// definitions and named instances declared by a variable font.
     /// </summary>

@@ -396,18 +396,13 @@ namespace Avalonia.Media
                 var position = typeface.VariationPosition;
                 var instanceIndex = -1;
 
-                // DirectWrite and fontconfig answer a weight or stretch request on a variable font
+                // DirectWrite, fontconfig and CoreText answer a weight or stretch request on a variable font
                 // with a named instance applied inside the typeface, whose tables still describe the
                 // default instance. Read at the default, they would shape, measure and outline other
                 // glyphs than the platform draws.
                 if (position.IsDefault && typeface is IPlatformVariableInstance { MayBeNamedInstance: true } instance)
                 {
-                    instanceIndex = FindPlatformNamedInstance(instance, fontWeight, stretch);
-
-                    if (instanceIndex >= 0)
-                    {
-                        position = CreateNormalizedPosition(null, instanceIndex);
-                    }
+                    instanceIndex = FindPlatformNamedInstance(instance, fontWeight, stretch, out position);
                 }
 
                 if (!position.IsDefault)
@@ -423,21 +418,25 @@ namespace Avalonia.Media
                     }
                 }
 
+                // A simulated face reports the weight it stands for, as above.
+                var reportsDesignWeight = (fontSimulations & FontSimulations.Bold) == 0;
+
                 if (instanceIndex >= 0)
                 {
-                    var coordinates = _fvarTable.Instances[instanceIndex].Coordinates;
+                    var namedInstance = _fvarTable.Instances[instanceIndex];
 
-                    // A simulated face reports the weight it stands for, as above.
-                    if ((fontSimulations & FontSimulations.Bold) == 0 &&
-                        coordinates.TryGetValue(s_weightAxisTag, out var wght))
+                    if (reportsDesignWeight)
                     {
-                        Weight = ToFontWeight(wght);
+                        Weight = GetInstanceWeight(_fvarTable, namedInstance) ?? Weight;
                     }
 
-                    if (coordinates.TryGetValue(s_widthAxisTag, out var wdth))
-                    {
-                        Stretch = ToFontStretch(wdth);
-                    }
+                    Stretch = GetInstanceStretch(_fvarTable, namedInstance) ?? Stretch;
+                }
+                else if (reportsDesignWeight && IsInMultiplesOfNormal(FindAxis(_fvarTable, FvarAxisTags.Weight)))
+                {
+                    // The OS/2 table of such a font does not state the weight in OpenType units either:
+                    // the font Skia declares 5.
+                    Weight = GetDefaultWeight(_fvarTable) ?? Weight;
                 }
             }
 
@@ -589,11 +588,8 @@ namespace Avalonia.Media
             return scalers;
         }
 
-        private static readonly OpenTypeTag s_weightAxisTag = OpenTypeTag.Parse("wght");
-        private static readonly OpenTypeTag s_widthAxisTag = OpenTypeTag.Parse("wdth");
-
         // The OpenType width classes as wdth percentages, UltraCondensed (1) to UltraExpanded (9).
-        private static readonly float[] s_widthClassPercents = [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
+        private static ReadOnlySpan<float> WidthClassPercents => [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
 
         private static FontWeight ToFontWeight(float wght) => (FontWeight)Math.Clamp((int)MathF.Round(wght), 1, 1000);
 
@@ -601,9 +597,9 @@ namespace Avalonia.Media
         {
             var nearest = 0;
 
-            for (var i = 1; i < s_widthClassPercents.Length; i++)
+            for (var i = 1; i < WidthClassPercents.Length; i++)
             {
-                if (MathF.Abs(s_widthClassPercents[i] - wdth) < MathF.Abs(s_widthClassPercents[nearest] - wdth))
+                if (MathF.Abs(WidthClassPercents[i] - wdth) < MathF.Abs(WidthClassPercents[nearest] - wdth))
                 {
                     nearest = i;
                 }
@@ -612,12 +608,116 @@ namespace Avalonia.Media
             return (FontStretch)(nearest + 1);
         }
 
+        private static FontVariationAxis? FindAxis(FvarTable fvar, OpenTypeTag tag)
+        {
+            foreach (var axis in fvar.Axes)
+            {
+                if (axis.Tag == tag)
+                {
+                    return axis;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Gets whether a weight or width axis is in multiples of the normal design, as in Apple's original
+        /// variation fonts, instead of OpenType units: the weight axis of the font Skia runs from 0.48 to 3.2.
+        /// </summary>
+        private static bool IsInMultiplesOfNormal(FontVariationAxis? axis)
+        {
+            // The lightest named weight is 100 and the narrowest named width is 50 percent, so an axis in
+            // OpenType units reaches further than this.
+            const float LowestOpenTypeMaximum = 50f;
+
+            return axis is { MaximumValue: < LowestOpenTypeMaximum };
+        }
+
+        /// <summary>
+        /// Gets the weight of a named instance, or <c>null</c> when the font has no weight axis.
+        /// </summary>
+        private static FontWeight? GetInstanceWeight(FvarTable fvar, FontVariationInstance instance)
+        {
+            if (!instance.Coordinates.TryGetValue(FvarAxisTags.Weight, out var wght))
+            {
+                return null;
+            }
+
+            // Multiples of normal do not map to the OpenType scale: 1.95 is bold and 3.2 is black in the
+            // font Skia. Only the names of the instances state their weights.
+            return IsInMultiplesOfNormal(FindAxis(fvar, FvarAxisTags.Weight)) ?
+                ParseWeight(instance.Name) :
+                ToFontWeight(wght);
+        }
+
+        /// <summary>
+        /// Gets the stretch of a named instance, or <c>null</c> when the font has no width axis.
+        /// </summary>
+        private static FontStretch? GetInstanceStretch(FvarTable fvar, FontVariationInstance instance)
+            => instance.Coordinates.TryGetValue(FvarAxisTags.Width, out var wdth) ? GetStretch(fvar, wdth) : null;
+
+        /// <summary>
+        /// Gets the weight of the default instance, or <c>null</c> when the font has no weight axis.
+        /// </summary>
+        private static FontWeight? GetDefaultWeight(FvarTable fvar)
+        {
+            if (FindAxis(fvar, FvarAxisTags.Weight) is not { } axis)
+            {
+                return null;
+            }
+
+            if (!IsInMultiplesOfNormal(axis))
+            {
+                return ToFontWeight(axis.DefaultValue);
+            }
+
+            foreach (var instance in fvar.Instances)
+            {
+                if (instance.Coordinates.TryGetValue(FvarAxisTags.Weight, out var wght) && wght == axis.DefaultValue)
+                {
+                    return ParseWeight(instance.Name);
+                }
+            }
+
+            return FontWeight.Normal;
+        }
+
+        /// <summary>
+        /// Gets the stretch of the default instance, or <c>null</c> when the font has no width axis.
+        /// </summary>
+        private static FontStretch? GetDefaultStretch(FvarTable fvar)
+            => FindAxis(fvar, FvarAxisTags.Width) is { } axis ? GetStretch(fvar, axis.DefaultValue) : null;
+
+        private static FontStretch GetStretch(FvarTable fvar, float wdth)
+            => ToFontStretch(IsInMultiplesOfNormal(FindAxis(fvar, FvarAxisTags.Width)) ? wdth * 100f : wdth);
+
+        /// <summary>
+        /// Gets the weight the style words of an instance name state, or the normal weight when none does.
+        /// </summary>
+        private static FontWeight ParseWeight(string instanceName)
+        {
+            foreach (var word in instanceName.Split(' '))
+            {
+                // Enum.TryParse also accepts numbers.
+                if (word.Length > 0 && char.IsLetter(word[0]) &&
+                    Enum.TryParse<FontWeight>(word, ignoreCase: true, out var weight))
+                {
+                    return weight;
+                }
+            }
+
+            return FontWeight.Normal;
+        }
+
         /// <summary>
         /// Finds the named instance a platform applied inside a typeface whose tables describe the
         /// default instance.
         /// </summary>
         /// <remarks>
-        /// An instance the platform names is taken when its advances match what the platform draws.
+        /// An instance the platform gives the index of is taken when its advances match what the platform
+        /// draws. Apple's platforms name it by its PostScript name and draw it at an optical size of
+        /// their own.
         /// Otherwise the candidates are the default instance and the named instances whose weight
         /// and width match the face the platform reports, and the one whose advances match the
         /// drawn advances wins, the default instance on a tie. Weight and width alone do not tell
@@ -628,10 +728,16 @@ namespace Avalonia.Media
         /// <param name="platform">The platform typeface.</param>
         /// <param name="designWeight">The weight the OS/2 table declares for the default instance.</param>
         /// <param name="designStretch">The stretch the OS/2 table declares for the default instance.</param>
+        /// <param name="position">
+        /// Receives the position the platform draws, which is the one of the named instance except for
+        /// the optical size.
+        /// </param>
         /// <returns>The index of the named instance, or -1 for the default instance.</returns>
         private int FindPlatformNamedInstance(IPlatformVariableInstance platform, FontWeight designWeight,
-            FontStretch designStretch)
+            FontStretch designStretch, out NormalizedVariationPosition position)
         {
+            position = default;
+
             var fvar = _fvarTable!;
             var instances = fvar.Instances;
             var hmTable = _hmTable;
@@ -657,10 +763,39 @@ namespace Avalonia.Media
             // delta rounding, so an instance matches with a few glyphs off.
             var tolerance = sampleCount / 16;
 
-            if (platform.TryGetNamedInstanceIndex(out var named) && (uint)named < (uint)instances.Length &&
-                (!canMeasure || CountMismatches(CreateNormalizedPosition(null, named)) <= tolerance))
+            if (platform.TryGetNamedInstanceIndex(out var named) && (uint)named < (uint)instances.Length)
             {
-                return named;
+                var namedPosition = CreateNormalizedPosition(null, named);
+
+                if (!canMeasure || CountMismatches(namedPosition) <= tolerance)
+                {
+                    position = namedPosition;
+
+                    return named;
+                }
+            }
+
+            if (platform.InstancePostScriptName is { Length: > 0 } postScriptName &&
+                FindInstanceByPostScriptName(postScriptName) is var index and >= 0)
+            {
+                // The name alone identifies the instance, since a font without HVAR has no advances to
+                // compare.
+                position = CreateNormalizedPosition(null, index);
+
+                if (canMeasure && CountMismatches(position) > tolerance)
+                {
+                    // CoreText sets the optical size to the size of the font, which is 12 points for a
+                    // typeface matched without a size.
+                    var atDefaultSize = CreateNormalizedPosition(
+                        new FontVariationSettings([new FontVariation(FvarAxisTags.OpticalSize, 12)]), index);
+
+                    if (CountMismatches(atDefaultSize) <= tolerance)
+                    {
+                        position = atDefaultSize;
+                    }
+                }
+
+                return index;
             }
 
             if (!canMeasure)
@@ -670,61 +805,49 @@ namespace Avalonia.Media
 
             var weight = platform.InstanceWeight;
             var stretch = platform.InstanceStretch;
-            var defaultWeight = GetDefaultValue(s_weightAxisTag);
-            var defaultWidth = GetDefaultValue(s_widthAxisTag);
-
             var best = -1;
             var bestMismatches = int.MaxValue;
 
-            if (IsPlatformFace(defaultWeight, defaultWidth))
+            if (IsPlatformFace(GetDefaultWeight(fvar), GetDefaultStretch(fvar)))
             {
                 bestMismatches = CountMismatches(default);
             }
 
             for (var i = 0; i < instances.Length; i++)
             {
-                var coordinates = instances[i].Coordinates;
-
-                if (!IsPlatformFace(
-                        coordinates.TryGetValue(s_weightAxisTag, out var wght) ? wght : defaultWeight,
-                        coordinates.TryGetValue(s_widthAxisTag, out var wdth) ? wdth : defaultWidth))
+                if (!IsPlatformFace(GetInstanceWeight(fvar, instances[i]), GetInstanceStretch(fvar, instances[i])))
                 {
                     continue;
                 }
 
-                var mismatches = CountMismatches(CreateNormalizedPosition(null, i));
+                var instancePosition = CreateNormalizedPosition(null, i);
+                var mismatches = CountMismatches(instancePosition);
 
                 if (mismatches < bestMismatches)
                 {
                     best = i;
                     bestMismatches = mismatches;
+                    position = instancePosition;
                 }
             }
 
-            return bestMismatches <= tolerance ? best : -1;
-
-            float? GetDefaultValue(OpenTypeTag tag)
+            if (bestMismatches <= tolerance)
             {
-                foreach (var axis in fvar.Axes)
-                {
-                    if (axis.Tag == tag)
-                    {
-                        return axis.DefaultValue;
-                    }
-                }
-
-                return null;
+                return best;
             }
 
-            bool IsPlatformFace(float? wght, float? wdth)
-                => (wght is { } w ? ToFontWeight(w) : designWeight) == weight &&
-                   (wdth is { } d ? ToFontStretch(d) : designStretch) == stretch;
+            position = default;
 
-            int CountMismatches(NormalizedVariationPosition position)
+            return -1;
+
+            bool IsPlatformFace(FontWeight? instanceWeight, FontStretch? instanceStretch)
+                => (instanceWeight ?? designWeight) == weight && (instanceStretch ?? designStretch) == stretch;
+
+            int CountMismatches(NormalizedVariationPosition candidate)
             {
-                var scalers = position.IsDefault ?
+                var scalers = candidate.IsDefault ?
                     null :
-                    CreateRegionScalers(_hvarTable?.Store, CreateActiveCoords(fvar, position));
+                    CreateRegionScalers(_hvarTable?.Store, CreateActiveCoords(fvar, candidate));
 
                 if (!hmTable.TryGetAdvances(glyphs, advances, _hvarTable, scalers))
                 {
@@ -743,6 +866,47 @@ namespace Avalonia.Media
 
                 return count;
             }
+        }
+
+        /// <summary>
+        /// Finds the named instance with the given PostScript name. An instance the font has no PostScript
+        /// name for gets the name CoreText composes: Skia-Regular_Light-Extended for Light Extended.
+        /// </summary>
+        /// <returns>The index of the named instance, or -1 when no instance has the name.</returns>
+        private int FindInstanceByPostScriptName(string postScriptName)
+        {
+            // The value of an instance record that states no PostScript name.
+            const int NoName = 0xFFFF;
+
+            if (_nameTable is null)
+            {
+                return -1;
+            }
+
+            var culture = (ushort)CultureInfo.InvariantCulture.LCID;
+            string? fontName = null;
+
+            foreach (var instance in _fvarTable!.Instances)
+            {
+                string instanceName;
+
+                if (instance.PostScriptNameId is { } nameId and not NoName)
+                {
+                    instanceName = _nameTable.GetNameById(culture, (ushort)nameId);
+                }
+                else
+                {
+                    fontName ??= _nameTable.GetNameById(culture, KnownNameIds.PostscriptName);
+                    instanceName = fontName + "_" + instance.Name.Replace(' ', '-');
+                }
+
+                if (string.Equals(instanceName, postScriptName, StringComparison.Ordinal))
+                {
+                    return instance.Index;
+                }
+            }
+
+            return -1;
         }
 
         /// <summary>
