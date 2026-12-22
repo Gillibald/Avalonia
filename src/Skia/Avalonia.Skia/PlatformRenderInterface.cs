@@ -83,6 +83,9 @@ namespace Avalonia.Skia
         {
             switch (glyphTypeface.FontMemory)
             {
+                case SkiaFontMemory matched:
+                    return matched.CreateTypeface(glyphTypeface);
+
                 case SfntFace face:
                     return new SkiaTypeface(CreateSKTypeface(face), glyphTypeface.FontSimulations, FontSimulations.None,
                         glyphTypeface.Style, glyphTypeface.Weight, glyphTypeface.Stretch);

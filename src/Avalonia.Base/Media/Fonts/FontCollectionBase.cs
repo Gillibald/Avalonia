@@ -432,7 +432,7 @@ namespace Avalonia.Media.Fonts
         /// while the platform lists it in the Arial family.
         /// </summary>
         private static bool IsOfFamily(GlyphTypeface glyphTypeface, string familyName)
-            => string.Equals(glyphTypeface.PlatformTypeface.FamilyName, familyName, StringComparison.OrdinalIgnoreCase) ||
+            => string.Equals(glyphTypeface.PlatformFamilyName, familyName, StringComparison.OrdinalIgnoreCase) ||
                string.Equals(glyphTypeface.FamilyName, familyName, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
@@ -531,7 +531,13 @@ namespace Avalonia.Media.Fonts
             syntheticGlyphTypeface = null;
 
             //Source family should be present in the cache.
-            if (!_glyphTypefaceCache.TryGetValue(glyphTypeface.FamilyName, out var glyphTypefaces))
+            // The optical sizes of a font, such as Segoe UI Variable Small and Display, are families of
+            // their own that share the family name in the font file, so a face loaded for the platform
+            // is looked up under the platform's name.
+            var sharedMemory = glyphTypeface.FontMemory as ISharedFontMemory;
+            var sourceFamilyName = sharedMemory is null ? glyphTypeface.FamilyName : glyphTypeface.PlatformFamilyName;
+
+            if (!_glyphTypefaceCache.TryGetValue(sourceFamilyName, out var glyphTypefaces))
             {
                 return false;
             }
@@ -551,7 +557,7 @@ namespace Avalonia.Media.Fonts
             // would draw it at twice the angle. The platform can know a face is slanted when its font
             // file does not say so, as CoreText does from a face's traits.
             if (style != FontStyle.Normal && glyphTypeface.Style == FontStyle.Normal &&
-                glyphTypeface.PlatformTypeface.Style == FontStyle.Normal)
+                glyphTypeface.PlatformStyle == FontStyle.Normal)
             {
                 fontSimulations |= FontSimulations.Oblique;
             }
@@ -569,9 +575,9 @@ namespace Avalonia.Media.Fonts
             // A simulated variant is a second view of the source's own typeface, so it keeps the
             // source's simulations the request still needs: a Bold Italic made from a simulated Bold
             // stays bold, while an upright Black made from a simulated Bold Italic drops the slant.
-            var simulator = glyphTypeface.PlatformTypeface as IPlatformTypefaceSimulator;
+            var simulator = sharedMemory is null ? glyphTypeface.PlatformTypeface as IPlatformTypefaceSimulator : null;
 
-            if (simulator is not null)
+            if (sharedMemory is not null || simulator is not null)
             {
                 var requested = FontSimulations.None;
 
@@ -585,7 +591,9 @@ namespace Avalonia.Media.Fonts
                     requested |= FontSimulations.Oblique;
                 }
 
-                fontSimulations |= glyphTypeface.PlatformTypeface.FontSimulations & requested;
+                fontSimulations |= requested & (sharedMemory is not null ?
+                    glyphTypeface.FontSimulations :
+                    glyphTypeface.PlatformTypeface.FontSimulations);
             }
 
             // A synthetic for this key may already be cached under the source family, reached
@@ -598,6 +606,20 @@ namespace Avalonia.Media.Fonts
                 cachedGlyphTypeface.FontSimulations == fontSimulations)
             {
                 syntheticGlyphTypeface = cachedGlyphTypeface;
+
+                return true;
+            }
+
+            if (sharedMemory is not null)
+            {
+                syntheticGlyphTypeface = GlyphTypeface.TryCreate(sharedMemory.Share(), fontSimulations,
+                    glyphTypeface.PlatformFamilyName, style, weight);
+
+                if (syntheticGlyphTypeface is null)
+                    return false;
+
+                TryAddGlyphTypeface(sourceFamilyName, key, syntheticGlyphTypeface);
+                AddSyntheticGlyphTypeface(glyphTypeface, key, syntheticGlyphTypeface);
 
                 return true;
             }

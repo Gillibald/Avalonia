@@ -532,13 +532,13 @@ namespace Avalonia.Skia.UnitTests.Media
         [Win32Fact("Windows specific font")]
         public void Should_Get_Regular_Font_After_Matching_Italic_Font()
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
                     Assert.True(FontManager.Current.TryMatchCharacter('こ', FontStyle.Italic, FontWeight.Normal, FontStretch.Normal, null, null, out var italicTypeface));
 
-                    // Yu Gothic UI has no italic face; DirectWrite answers with a simulated oblique.
+                    // Yu Gothic UI has no italic face, so its upright face is slanted.
                     Assert.Equal(FontSimulations.Oblique, italicTypeface.GlyphTypeface.FontSimulations);
 
                     Assert.Equal("Yu Gothic UI", italicTypeface.GlyphTypeface.FamilyName);
@@ -551,7 +551,9 @@ namespace Avalonia.Skia.UnitTests.Media
 
                     Assert.Equal(FontStyle.Normal, regularTypeface.Style);
 
-                    Assert.NotEqual(((SkiaTypeface)italicTypeface.GlyphTypeface.PlatformTypeface).SKTypeface, ((SkiaTypeface)regularTypeface.GlyphTypeface.PlatformTypeface).SKTypeface);
+                    Assert.Equal(FontSimulations.None, regularTypeface.GlyphTypeface.FontSimulations);
+
+                    AssertSlantedWhenDrawn(italicTypeface.GlyphTypeface);
                 }
             }
         }
@@ -561,7 +563,7 @@ namespace Avalonia.Skia.UnitTests.Media
         [InlineData(FontWeight.Bold)]
         public void Should_Not_Report_A_Simulation_For_A_Variable_Font_Instance(FontWeight weight)
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
@@ -582,7 +584,7 @@ namespace Avalonia.Skia.UnitTests.Media
         [Win32Fact("Windows specific font")]
         public void Should_Get_The_Bold_Instance_Of_A_Variable_Font_After_Its_SemiBold_Instance()
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
@@ -603,46 +605,55 @@ namespace Avalonia.Skia.UnitTests.Media
         }
 
         [Win32Fact("Windows specific font")]
-        public void Should_Report_A_Platform_Oblique_For_A_Variable_Font_Without_A_Slant_Axis()
+        public void Should_Slant_A_Variable_Font_Without_A_Slant_Axis_When_It_Is_Drawn()
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
-                    // Bahnschrift varies weight and width only, so DirectWrite slants an italic
-                    // request inside the typeface.
+                    // Bahnschrift varies weight and width only.
                     Assert.True(FontManager.Current.TryGetGlyphTypeface(
                         new Typeface("Bahnschrift", FontStyle.Italic, FontWeight.Normal), out var italic));
 
-                    Assert.Equal(SKFontStyleSlant.Oblique,
-                        ((SkiaTypeface)italic.PlatformTypeface).SKTypeface.FontStyle.Slant);
-                    Assert.Equal(FontSimulations.Oblique, italic.PlatformTypeface.FontSimulations);
                     Assert.Equal(FontSimulations.Oblique, italic.FontSimulations);
+
+                    AssertSlantedWhenDrawn(italic);
                 }
             }
         }
 
-        [LinuxFact("Linux specific font")]
-        public void Should_Report_A_Platform_Oblique_For_A_Face_Fontconfig_Slanted()
+        /// <summary>
+        /// DirectWrite and fontconfig hand out a typeface they slanted themselves for a family without
+        /// an italic face. Drawing that one with a skew would slant the text twice.
+        /// </summary>
+        private static void AssertSlantedWhenDrawn(GlyphTypeface glyphTypeface)
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            var platformTypeface = (SkiaTypeface)glyphTypeface.PlatformTypeface;
+
+            Assert.Equal(SKFontStyleSlant.Upright, platformTypeface.SKTypeface.FontStyle.Slant);
+
+            using var font = platformTypeface.CreateSKFont(12);
+
+            Assert.NotEqual(0, font.SkewX);
+        }
+
+        [LinuxFact("Linux specific font")]
+        public void Should_Slant_A_Face_Without_An_Oblique_Variant_When_It_Is_Drawn_On_Linux()
+        {
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
                     Assert.True(FontManager.Current.TryGetGlyphTypeface(
                         new Typeface("DejaVu Sans", FontStyle.Italic, FontWeight.Normal), out var italic));
 
-                    var skTypeface = ((SkiaTypeface)italic.PlatformTypeface).SKTypeface;
-
                     // An installed DejaVu Sans Oblique face is slanted by design.
-                    Assert.SkipWhen(skTypeface.PostScriptName != "DejaVuSans",
+                    Assert.SkipWhen(((SkiaTypeface)italic.PlatformTypeface).SKTypeface.PostScriptName != "DejaVuSans",
                         "DejaVu Sans has an installed oblique face");
 
-                    // fontconfig answers an italic request on an upright-only family with the
-                    // upright face slanted inside the typeface.
-                    Assert.Equal(SKFontStyleSlant.Oblique, skTypeface.FontStyle.Slant);
-                    Assert.Equal(FontSimulations.Oblique, italic.PlatformTypeface.FontSimulations);
                     Assert.Equal(FontSimulations.Oblique, italic.FontSimulations);
+
+                    AssertSlantedWhenDrawn(italic);
                 }
             }
         }
@@ -672,7 +683,7 @@ namespace Avalonia.Skia.UnitTests.Media
         [Win32Fact("Windows specific font")]
         public void Should_Get_An_Upright_SemiBold_Font_After_Matching_A_Simulated_Italic_Font()
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
@@ -702,7 +713,7 @@ namespace Avalonia.Skia.UnitTests.Media
         public void Should_Simulate_A_Colour_Emoji_Character_Fallback_On_The_Designed_Face(FontStyle style,
             FontWeight weight, FontSimulations expectedSimulations)
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl(), renderInterface: new PlatformRenderInterface())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {

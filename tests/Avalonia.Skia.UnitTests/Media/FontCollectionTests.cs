@@ -37,8 +37,10 @@ namespace Avalonia.Skia.UnitTests.Media
 
                 Assert.True(fontCollection.GlyphTypefaceCache.TryGetValue("Arial", out var glyphTypefaces));
 
-                Assert.Single(glyphTypefaces);
+                // The Black face is cached next to the simulated one, which shares its font data.
+                Assert.Equal(2, glyphTypefaces.Count);
 
+                Assert.True(glyphTypefaces.ContainsKey(new FontCollectionKey(FontStyle.Normal, FontWeight.Black, FontStretch.Normal)));
                 Assert.True(glyphTypefaces.ContainsKey(new FontCollectionKey(FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal)));
 
                 fontCollection.TryGetGlyphTypeface("Arial", FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal, out var otherGlyphTypeface);
