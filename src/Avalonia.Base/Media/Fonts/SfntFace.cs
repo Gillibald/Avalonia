@@ -365,6 +365,19 @@ namespace Avalonia.Media.Fonts
             return true;
         }
 
+        /// <summary>
+        /// Writes this face as a standalone font file: its own table directory followed by its
+        /// tables, for consumers that load only the first face of a collection.
+        /// </summary>
+        /// <param name="data">The font file bytes, if the operation succeeds.</param>
+        /// <returns><see langword="true"/> if the face could be written; otherwise, <see langword="false"/>.</returns>
+        internal bool TryCreateStandaloneFontData([NotNullWhen(true)] out byte[]? data)
+        {
+            data = null;
+
+            return false;
+        }
+
         IFontMemory ISharedFontMemory.Share() => Clone();
 
         /// <summary>

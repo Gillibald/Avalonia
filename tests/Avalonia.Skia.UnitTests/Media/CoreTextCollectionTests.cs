@@ -8,6 +8,29 @@ namespace Avalonia.Skia.UnitTests.Media
     public class CoreTextCollectionTests
     {
         [MacOSFact("Requires CoreText")]
+        public void A_Face_Of_A_Collection_File_Past_The_First_Should_Be_Drawable()
+        {
+            using var application = UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(
+                renderInterface: new PlatformRenderInterface(),
+                fontManagerImpl: new RasterInputProbe.Native(new CoreTextFontProvider())));
+
+            Assert.True(FontManager.Current.SystemFonts.TryGetGlyphTypeface("Thonburi", FontStyle.Normal,
+                FontWeight.Bold, FontStretch.Normal, out var glyphTypeface));
+
+            // Skia loads only the first face of a collection file on macOS.
+            Assert.NotEqual(0, Assert.IsType<SfntFace>(glyphTypeface.FontMemory).FaceIndex);
+
+            var typeface = Assert.IsType<SkiaTypeface>(glyphTypeface.PlatformTypeface);
+            var glyph = glyphTypeface.CharacterToGlyphMap[0x0E01];
+
+            using var font = typeface.CreateSKFont(100);
+            using var path = font.GetGlyphPath(glyph);
+
+            Assert.NotEqual(0, glyph);
+            Assert.False(path.IsEmpty);
+        }
+
+        [MacOSFact("Requires CoreText")]
         public void A_Bold_Face_Whose_File_Declares_A_Regular_Weight_Should_Be_Used_Unsimulated()
         {
             using var application = UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(

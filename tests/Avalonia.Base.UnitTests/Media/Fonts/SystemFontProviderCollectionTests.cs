@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
+using Avalonia.Media.TextFormatting.Unicode;
 using Avalonia.Platform;
 using Avalonia.UnitTests;
 using Xunit;
@@ -231,6 +232,31 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                     FontStretch.Normal, out var bold));
 
                 Assert.Equal(FontSimulations.None, bold.FontSimulations);
+            });
+        }
+
+        [Fact]
+        public void A_Character_Should_Be_Matched_With_The_Designed_Face_Of_Its_Family()
+        {
+            RunFiles(2, files =>
+            [
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0),
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal, files[1], 0),
+            ], (collection, provider) =>
+            {
+                // The provider answers the character with the regular face, although the family has a bold one.
+                provider.Match = (_, weight) => weight == FontWeight.Bold ? 1 : 0;
+
+                Assert.True(((FontCollectionBase)collection).TryMatchCharacter('A', FontStyle.Normal, FontWeight.Bold,
+                    FontStretch.Normal, null, null, Script.Unknown, out var match, out var matched));
+
+                Assert.Equal(FontWeight.Bold, matched!.Weight);
+                Assert.Equal(FontSimulations.None, matched.FontSimulations);
+
+                // Looking the match up by its name finds the same face.
+                Assert.True(collection.TryGetGlyphTypeface(match.FontFamily.Name, match.Style, match.Weight,
+                    match.Stretch, out var resolved));
+                Assert.Same(matched, resolved);
             });
         }
 

@@ -57,6 +57,21 @@ namespace Avalonia.Skia.UnitTests.Media
         }
 
         [Fact]
+        public void Bold_Text_Should_Keep_The_Matched_Face_If_The_Bold_Face_Lacks_The_Character()
+        {
+            Run(() =>
+            {
+                using var layout = new TextLayout(TamilText, new Typeface("Inter", FontStyle.Normal, FontWeight.Bold));
+
+                var run = Assert.Single(GetRuns(layout));
+
+                Assert.Equal(FallbackFamilyName, run.GlyphRun.GlyphTypeface.FamilyName);
+                Assert.Equal(FontSimulations.Bold, run.GlyphRun.GlyphTypeface.FontSimulations);
+                Assert.All(run.ShapedBuffer, x => Assert.NotEqual(0, x.GlyphIndex));
+            });
+        }
+
+        [Fact]
         public void A_Character_Match_Should_Not_Answer_For_Its_Family()
         {
             Run(() =>
