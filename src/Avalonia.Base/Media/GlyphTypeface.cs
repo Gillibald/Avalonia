@@ -183,8 +183,10 @@ namespace Avalonia.Media
         /// <param name="platformStyle">The style the platform reports, or the requested one for a simulated slant.</param>
         /// <param name="platformWeight">The weight the platform reports, or the requested one for a simulated bold.</param>
         internal GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations, string platformFamilyName,
-            FontStyle platformStyle, FontWeight platformWeight, FontVariationSettings? variationSettings = null)
-            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight, variationSettings)
+            FontStyle platformStyle, FontWeight platformWeight, FontVariationSettings? variationSettings = null,
+            FontStretch platformStretch = FontStretch.Normal)
+            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight, variationSettings,
+                platformStretch)
         {
         }
 
@@ -199,7 +201,8 @@ namespace Avalonia.Media
 
         private GlyphTypeface(IFontMemory fontMemory, IPlatformTypeface? typeface, FontSimulations fontSimulations,
             string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight,
-            FontVariationSettings? variationSettings = null)
+            FontVariationSettings? variationSettings = null,
+            FontStretch platformStretch = FontStretch.Normal)
         {
             FontMemory = fontMemory;
             _platformTypeface = typeface;
@@ -500,18 +503,16 @@ namespace Avalonia.Media
                 }
             }
 
-            // The descriptor of an instance reports the design the platform lists it with.
-            if (variationSettings is not null && (fontSimulations & FontSimulations.Bold) == 0)
+            // The provider reports the design of the instance. The axis values cannot stand in for it:
+            // Apple's Skia font has a wght axis from 0.48 to 3.2.
+            if (variationSettings is not null)
             {
-                if (variationSettings.TryGetValue(s_weightAxisTag, out var instanceWeight))
+                if ((fontSimulations & FontSimulations.Bold) == 0)
                 {
-                    Weight = ToFontWeight((float)instanceWeight);
+                    Weight = platformWeight;
                 }
-            }
 
-            if (variationSettings is not null && variationSettings.TryGetValue(s_widthAxisTag, out var instanceWidth))
-            {
-                Stretch = ToFontStretch((float)instanceWidth);
+                Stretch = platformStretch;
             }
 
             _variationSettings = variationSettings;
@@ -926,12 +927,13 @@ namespace Avalonia.Media
         /// </summary>
         internal static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontSimulations fontSimulations,
             string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight,
-            FontVariationSettings? variationSettings = null)
+            FontVariationSettings? variationSettings = null,
+            FontStretch platformStretch = FontStretch.Normal)
         {
             try
             {
                 return new GlyphTypeface(fontMemory, fontSimulations, platformFamilyName, platformStyle, platformWeight,
-                    variationSettings);
+                    variationSettings, platformStretch);
             }
             catch (Exception ex)
             {

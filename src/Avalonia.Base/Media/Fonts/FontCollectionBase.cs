@@ -613,7 +613,11 @@ namespace Avalonia.Media.Fonts
             if (sharedMemory is not null)
             {
                 syntheticGlyphTypeface = GlyphTypeface.TryCreate(sharedMemory.Share(), fontSimulations,
-                    glyphTypeface.PlatformFamilyName, style, weight, glyphTypeface.VariationSettings);
+                    glyphTypeface.PlatformFamilyName, style,
+                    glyphTypeface.VariationSettings is null || (fontSimulations & FontSimulations.Bold) != 0 ?
+                        weight :
+                        glyphTypeface.Weight,
+                    glyphTypeface.VariationSettings, glyphTypeface.Stretch);
 
                 if (syntheticGlyphTypeface is null)
                     return false;

@@ -180,7 +180,7 @@ namespace Avalonia.Media.Fonts
             }
 
             glyphTypeface = GlyphTypeface.TryCreate(fontMemory, FontSimulations.None, face.FamilyName, face.Style,
-                face.Weight, face.VariationSettings);
+                face.Weight, face.VariationSettings, face.Stretch);
 
             if (glyphTypeface is null)
             {

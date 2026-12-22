@@ -661,7 +661,8 @@ namespace Avalonia.Skia.UnitTests.Media
         [MacOSFact("macOS specific font")]
         public void Should_Not_Report_A_Platform_Simulation_For_A_Face_Whose_Traits_Disagree_With_Its_OS2_Table()
         {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(
+                renderInterface: new PlatformRenderInterface(), fontManagerImpl: new FontManagerImpl())))
             {
                 using (AvaloniaLocator.EnterScope())
                 {
