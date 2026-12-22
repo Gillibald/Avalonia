@@ -35,8 +35,28 @@ namespace Avalonia.Media.Fonts
         public override bool TryGetGlyphTypeface(string familyName, FontStyle style, FontWeight weight,
             FontStretch stretch, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
-            var typeface = new Typeface(familyName, style, weight, stretch).Normalize(out familyName);
-            var key = typeface.ToFontCollectionKey();
+            var typeface = new Typeface(familyName, style, weight, stretch).Normalize(out var normalizedFamilyName);
+
+            // Style words can be part of a family's own name: DIN Condensed is not a condensed face of a
+            // family DIN. The platform knows its families, so they only select a face when it has no
+            // family of the full name.
+            if (normalizedFamilyName.Length != familyName.TrimEnd().Length &&
+                TryGetFamilyGlyphTypeface(familyName, style, weight, stretch, out glyphTypeface))
+            {
+                return true;
+            }
+
+            return TryGetFamilyGlyphTypeface(normalizedFamilyName, typeface.Style, typeface.Weight, typeface.Stretch,
+                out glyphTypeface);
+        }
+
+        /// <summary>
+        /// Gets the glyph typeface of the family with exactly the given name that matches the request.
+        /// </summary>
+        private bool TryGetFamilyGlyphTypeface(string familyName, FontStyle style, FontWeight weight,
+            FontStretch stretch, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        {
+            var key = new FontCollectionKey(style, weight, stretch);
 
             glyphTypeface = null;
 
