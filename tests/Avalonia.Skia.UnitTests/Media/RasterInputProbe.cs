@@ -64,7 +64,7 @@ namespace Avalonia.Skia.UnitTests.Media
             }
         }
 
-        private sealed class Native : IFontManagerImpl, ISystemFontProvider
+        internal sealed class Native : IFontManagerImpl, ISystemFontProvider
         {
             private readonly IFontManagerImpl _i = new FontManagerImpl();
             private readonly ISystemFontProvider _p;

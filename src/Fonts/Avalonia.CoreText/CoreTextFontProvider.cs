@@ -818,12 +818,18 @@ namespace Avalonia.Media.Fonts
                 SfntNameReader.TryResolveFaceIndex(filePath!, postScriptName, out faceIndex);
             }
 
-            // A static face reports what its file says, which the font system keys, matches and
-            // simulates by; CoreText's traits disagree for many system faces. A face of a variable
-            // font keeps the traits of the instance CoreText describes.
+            // The weight is always CoreText's. Both faces of Bangla MN declare 400 in their files, so by
+            // the file's weight the font system could not tell them apart and would embolden the bold
+            // one. The width and the kind of slant come from the file of a static face, unless only
+            // CoreText knows the face is slanted.
             if (TryGetStaticFaceProperties(filePath!, faceIndex, out var designed))
             {
-                (weight, style, stretch) = designed;
+                stretch = designed.Stretch;
+
+                if (designed.Style != FontStyle.Normal)
+                {
+                    style = designed.Style;
+                }
             }
 
             var axisValues = GetAxisValues(descriptor);
