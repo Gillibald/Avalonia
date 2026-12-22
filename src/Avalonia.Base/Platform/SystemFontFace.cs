@@ -86,6 +86,17 @@ namespace Avalonia.Platform
         public FontVariationSettings? VariationSettings { get; }
 
         /// <summary>
+        /// Gets the identity of the face among all system fonts.
+        /// </summary>
+        internal FontFaceId Id => new(FamilyName, Source, FaceIndex, VariationSettings);
+
+        /// <summary>
+        /// Gets what identifies the font data within <see cref="Id"/>. A descriptor without a file path
+        /// that does not override it is only equal to itself.
+        /// </summary>
+        internal virtual object Source => (object?)FilePath ?? this;
+
+        /// <summary>
         /// Opens the font data of the face. The caller owns the result.
         /// </summary>
         public bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)

@@ -21,6 +21,10 @@ namespace Avalonia.Media.Fonts
         internal readonly ConcurrentDictionary<string, ConcurrentDictionary<FontCollectionKey, GlyphTypeface?>> _glyphTypefaceCache =
             new(StringComparer.OrdinalIgnoreCase);
 
+        // The simulated variants of faces with shared font data, by the face they are made from. Variants
+        // of two faces can have the same properties, so the family cache cannot tell them apart.
+        private readonly ConcurrentDictionary<SimulatedVariantKey, GlyphTypeface> _simulatedVariants = new();
+
         // Cache of resolved script/culture fallback family names. A non-null value is the preferred
         // fallback family for that script bucket: a Tier B hint that is still re-checked for coverage
         // per codepoint, and which does NOT by itself suppress a platform call. A null value is a
@@ -31,6 +35,9 @@ namespace Avalonia.Media.Fonts
         private volatile FontFamily[] _fontFamilies = Array.Empty<FontFamily>();
         private readonly IFontManagerImpl _fontManagerImpl;
         private readonly IAssetLoader _assetLoader;
+
+        private readonly record struct SimulatedVariantKey(GlyphTypeface Source, FontSimulations Simulations,
+            FontStyle Style, FontWeight Weight);
 
         private readonly record struct ScriptFallbackKey(Script Script, string? CultureName);
 
@@ -311,18 +318,13 @@ namespace Avalonia.Media.Fonts
 
         private Typeface BuildTypefaceWithSynthesis(GlyphTypeface glyphTypeface, FontCollectionKey requestedKey)
         {
-            var matchedKey = glyphTypeface.ToFontCollectionKey();
-
             // The fallback search already found a font face that maps the codepoint. Synthesis
             // (re-loading the stream with FontSimulations) is unsafe here: with .ttc collections
             // the platform may resolve a different face from the same stream (e.g. asking for an
             // oblique simulation of "Yu Gothic UI" returns "Yu Gothic Medium"). Accept the matched
             // glyph typeface as-is and pre-cache it under the requested key so later
             // GlyphTypeface lookups via the returned Typeface short-circuit through the cache.
-            if (matchedKey != requestedKey)
-            {
-                TryAddGlyphTypeface(glyphTypeface.FamilyName, requestedKey, glyphTypeface);
-            }
+            TryAddGlyphTypeface(glyphTypeface.FamilyName, requestedKey, glyphTypeface);
 
             return new Typeface(
                 new FontFamily(null, Key.AbsoluteUri + "#" + glyphTypeface.FamilyName),
@@ -530,14 +532,11 @@ namespace Avalonia.Media.Fonts
         {
             syntheticGlyphTypeface = null;
 
-            //Source family should be present in the cache.
-            // The optical sizes of a font, such as Segoe UI Variable Small and Display, are families of
-            // their own that share the family name in the font file, so a face loaded for the platform
-            // is looked up under the platform's name.
             var sharedMemory = glyphTypeface.FontMemory as ISharedFontMemory;
-            var sourceFamilyName = sharedMemory is null ? glyphTypeface.FamilyName : glyphTypeface.PlatformFamilyName;
+            ConcurrentDictionary<FontCollectionKey, GlyphTypeface?>? glyphTypefaces = null;
 
-            if (!_glyphTypefaceCache.TryGetValue(sourceFamilyName, out var glyphTypefaces))
+            //Source family should be present in the cache.
+            if (sharedMemory is null && !_glyphTypefaceCache.TryGetValue(glyphTypeface.FamilyName, out glyphTypefaces))
             {
                 return false;
             }
@@ -596,34 +595,22 @@ namespace Avalonia.Media.Fonts
                     glyphTypeface.PlatformTypeface.FontSimulations);
             }
 
+            if (sharedMemory is not null)
+            {
+                return TryGetOrAddSimulatedVariant(glyphTypeface, sharedMemory, fontSimulations, style, weight,
+                    out syntheticGlyphTypeface);
+            }
+
             // A synthetic for this key may already be cached under the source family, reached
             // through another of its names or by another thread. Building a second one copies the
             // whole font file through TryGetStream, then loses the slot below to the instance
             // already there, so nothing caches it, nothing disposes it, and its native typeface is
             // never released.
-            if (glyphTypefaces.TryGetValue(key, out var cachedGlyphTypeface) &&
+            if (glyphTypefaces!.TryGetValue(key, out var cachedGlyphTypeface) &&
                 cachedGlyphTypeface is not null &&
                 cachedGlyphTypeface.FontSimulations == fontSimulations)
             {
                 syntheticGlyphTypeface = cachedGlyphTypeface;
-
-                return true;
-            }
-
-            if (sharedMemory is not null)
-            {
-                syntheticGlyphTypeface = GlyphTypeface.TryCreate(sharedMemory.Share(), fontSimulations,
-                    glyphTypeface.PlatformFamilyName, style,
-                    glyphTypeface.VariationSettings is null || (fontSimulations & FontSimulations.Bold) != 0 ?
-                        weight :
-                        glyphTypeface.Weight,
-                    glyphTypeface.VariationSettings, glyphTypeface.Stretch);
-
-                if (syntheticGlyphTypeface is null)
-                    return false;
-
-                TryAddGlyphTypeface(sourceFamilyName, key, syntheticGlyphTypeface);
-                AddSyntheticGlyphTypeface(glyphTypeface, key, syntheticGlyphTypeface);
 
                 return true;
             }
@@ -671,6 +658,44 @@ namespace Avalonia.Media.Fonts
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Gets the simulated variant of a face with shared font data, or creates it over the same data.
+        /// </summary>
+        private bool TryGetOrAddSimulatedVariant(GlyphTypeface source, ISharedFontMemory sharedMemory,
+            FontSimulations simulations, FontStyle style, FontWeight weight,
+            [NotNullWhen(true)] out GlyphTypeface? variant)
+        {
+            if (source.VariationSettings is not null && (simulations & FontSimulations.Bold) == 0)
+            {
+                weight = source.Weight;
+            }
+
+            var key = new SimulatedVariantKey(source, simulations, style, weight);
+
+            if (_simulatedVariants.TryGetValue(key, out variant))
+            {
+                return true;
+            }
+
+            var created = GlyphTypeface.TryCreate(sharedMemory.Share(), simulations, source.PlatformFamilyName, style,
+                weight, source.VariationSettings, source.Stretch);
+
+            if (created is null)
+            {
+                return false;
+            }
+
+            variant = _simulatedVariants.GetOrAdd(key, created);
+
+            if (!ReferenceEquals(variant, created))
+            {
+                // Another thread created the variant first.
+                created.Dispose();
+            }
+
+            return true;
         }
 
         private void AddSyntheticGlyphTypeface(GlyphTypeface source, FontCollectionKey key, GlyphTypeface synthetic)
@@ -1413,8 +1438,22 @@ namespace Avalonia.Media.Fonts
                    glyphTypeface.IsLastResort == isLastResort;
         }
 
+        /// <summary>
+        /// Disposes the glyph typefaces a collection keeps outside the family cache.
+        /// </summary>
+        private protected virtual void DisposeFaces()
+        {
+        }
+
         void IDisposable.Dispose()
         {
+            foreach (var variant in _simulatedVariants.Values)
+            {
+                variant.Dispose();
+            }
+
+            DisposeFaces();
+
             foreach (var glyphTypefaces in _glyphTypefaceCache.Values)
             {
                 foreach (var pair in glyphTypefaces)

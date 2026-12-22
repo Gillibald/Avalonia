@@ -45,22 +45,38 @@ namespace Avalonia.Skia.UnitTests.Media
         {
             using (UnitTestApplication.Start(services))
             {
-                using var w = new StreamWriter(Environment.GetEnvironmentVariable("PROBE_OUT")! + "." + arm + ".tsv");
+                // Results must not depend on the order of the requests, so a second run can reverse it.
+                var requests = new List<Func<string>>();
                 foreach (var family in families.OrderBy(x => x, StringComparer.Ordinal))
                     foreach (var style in new[] { FontStyle.Normal, FontStyle.Italic })
                         foreach (var weight in s_weights)
                         {
-                            FontManager.Current.SystemFonts.TryGetGlyphTypeface(family, style, weight, FontStretch.Normal, out var g);
-                            w.WriteLine($"{family}/{weight}/{style}\t{Describe(g)}");
+                            requests.Add(() =>
+                            {
+                                FontManager.Current.SystemFonts.TryGetGlyphTypeface(family, style, weight, FontStretch.Normal, out var g);
+                                return $"{family}/{weight}/{style}\t{Describe(g)}";
+                            });
                         }
                 foreach (var cp in s_codepoints)
                     foreach (var culture in new[] { "en-US", "ja-JP", "zh-TW", "ko-KR" })
                         foreach (var weight in new[] { FontWeight.Normal, FontWeight.Bold })
                         {
+                            requests.Add(() =>
+                            {
                             GlyphTypeface? g = null;
                             if (FontManager.Current.TryMatchCharacter(cp, FontStyle.Normal, weight, FontStretch.Normal, null, new CultureInfo(culture), out var tf)) FontManager.Current.TryGetGlyphTypeface(tf, out g);
-                            w.WriteLine($"U+{cp:X}/{culture}/{weight}\t{Describe(g)}");
+                            return $"U+{cp:X}/{culture}/{weight}\t{Describe(g)}";
+                            });
                         }
+
+                var lines = new string[requests.Count];
+                var reverse = Environment.GetEnvironmentVariable("PROBE_ORDER") == "reverse";
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    var index = reverse ? lines.Length - 1 - i : i;
+                    lines[index] = requests[index]();
+                }
+                File.WriteAllLines(Environment.GetEnvironmentVariable("PROBE_OUT")! + "." + arm + ".tsv", lines);
             }
         }
 

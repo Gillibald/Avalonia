@@ -157,6 +157,13 @@ namespace Avalonia.Skia
                 _typeface = typeface;
             }
 
+            /// <remarks>
+            /// The font file does not identify the face: Skia does not say on every platform which
+            /// instance of a variable font it matched, and a typeface can have a simulation of the
+            /// platform inside. Skia hands out the same typeface for the same match while one is in use.
+            /// </remarks>
+            internal override object Source => _typeface;
+
             internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {
                 TryOpenFile(out var face);
