@@ -153,6 +153,9 @@ namespace Avalonia.Headless
             return new HeadlessGlyphRunStub(glyphTypeface, fontRenderingEmSize, baselineOrigin);
         }
 
+        public IPlatformTypeface CreateTypeface(GlyphTypeface glyphTypeface)
+            => new HeadlessPlatformTypeface(glyphTypeface);
+
         internal class HeadlessGlyphRunStub : IGlyphRunImpl
         {
             public HeadlessGlyphRunStub(

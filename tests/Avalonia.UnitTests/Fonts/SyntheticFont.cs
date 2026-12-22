@@ -281,7 +281,7 @@ namespace Avalonia.UnitTests
 
         /// <summary>
         /// Attempts to build a <see cref="GlyphTypeface"/> over the current tables via
-        /// <see cref="GlyphTypeface.TryCreate"/> — returns <c>null</c> when the font is
+        /// <see cref="GlyphTypeface.TryCreate(IPlatformTypeface, FontSimulations)"/> — returns <c>null</c> when the font is
         /// rejected (the swallow-and-deny path: any parse exception during construction is caught
         /// and turned into a null result).
         /// </summary>

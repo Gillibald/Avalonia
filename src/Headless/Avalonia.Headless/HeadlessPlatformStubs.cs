@@ -85,6 +85,14 @@ namespace Avalonia.Headless
             Stretch = dummy.Stretch;
         }
 
+        public HeadlessPlatformTypeface(GlyphTypeface glyphTypeface)
+        {
+            FamilyName = glyphTypeface.PlatformFamilyName;
+            Weight = glyphTypeface.Weight;
+            Style = glyphTypeface.Style;
+            Stretch = glyphTypeface.Stretch;
+        }
+
         public string FamilyName { get; }
 
         public FontWeight Weight { get; }
