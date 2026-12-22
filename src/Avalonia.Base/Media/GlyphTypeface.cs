@@ -29,8 +29,6 @@ namespace Avalonia.Media
         private static readonly IReadOnlyDictionary<CultureInfo, string> s_emptyStringDictionary =
             new Dictionary<CultureInfo, string>(0);
 
-        private static readonly IPlatformRenderInterface _renderInterface = AvaloniaLocator.Current.GetRequiredService<IPlatformRenderInterface>();
-
         private bool _isDisposed;
 
         private readonly NameTable? _nameTable;
@@ -1845,7 +1843,7 @@ namespace Avalonia.Media
                 return null;
             }
 
-            using var builder = _renderInterface.CreateStreamGeometryBuilder();
+            using var builder = AvaloniaLocator.Current.GetRequiredService<IPlatformRenderInterface>().CreateStreamGeometryBuilder();
 
             // The active variation coords are precomputed once at clone time and stored
             // on the typeface — see _activeCoords. Static fonts and default-instance
@@ -2210,6 +2208,25 @@ namespace Avalonia.Media
 
             return supportedFeatures;
         }
+
+        /// <summary>
+        /// Reads the properties a face is designed with from its font tables.
+        /// </summary>
+        internal static bool TryGetDesignedProperties(IFontMemory fontMemory, out FontStyle style,
+            out FontWeight weight, out FontStretch stretch)
+        {
+            var hasOs2Table = OS2Table.TryLoad(fontMemory, out var os2Table);
+
+            HeadTable.TryLoad(fontMemory, out var headTable);
+
+            style = GetFontStyle(hasOs2Table ? os2Table : null, headTable, PostTable.Load(fontMemory));
+            weight = GetFontWeight(hasOs2Table ? os2Table : null, headTable);
+            stretch = GetFontStretch(hasOs2Table ? os2Table : null);
+
+            return hasOs2Table || headTable is not null;
+        }
+
+        internal static FontStretch GetFontStretch(float widthPercentage) => ToFontStretch(widthPercentage);
 
         private static FontStyle GetFontStyle(OS2Table? oS2Table, HeadTable? headTable, PostTable postTable)
         {
