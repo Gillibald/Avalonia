@@ -27,6 +27,12 @@ namespace Avalonia.Media
         FontStretch InstanceStretch { get; }
 
         /// <summary>
+        /// Gets the PostScript name of the matched face when the platform names each instance of a variable
+        /// font, otherwise <c>null</c>.
+        /// </summary>
+        string? InstancePostScriptName { get; }
+
+        /// <summary>
         /// Gets the index of the fvar named instance the platform applied, when the platform
         /// identifies it.
         /// </summary>

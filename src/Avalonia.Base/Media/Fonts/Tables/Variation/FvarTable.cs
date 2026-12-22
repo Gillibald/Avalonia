@@ -16,6 +16,7 @@ namespace Avalonia.Media.Fonts.Tables.Variation
         public static readonly OpenTypeTag Width = OpenTypeTag.Parse("wdth");
         public static readonly OpenTypeTag Italic = OpenTypeTag.Parse("ital");
         public static readonly OpenTypeTag Slant = OpenTypeTag.Parse("slnt");
+        public static readonly OpenTypeTag OpticalSize = OpenTypeTag.Parse("opsz");
     }
 
     /// <summary>

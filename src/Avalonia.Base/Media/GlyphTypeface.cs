@@ -602,6 +602,11 @@ namespace Avalonia.Media
                     Style = platformStyle;
                 }
             }
+            else if (HasAxisInMultiplesOfNormal(FvarAxisTags.Weight) && (fontSimulations & FontSimulations.Bold) == 0)
+            {
+                // The OS/2 table of such a font does not state the weight in OpenType units either.
+                Weight = GetNamedInstanceWeight(this, default);
+            }
 
             // PostScript outlines: OTF fonts have no glyf table. CFF2 (variable — its vstore needs the
             // fvar axis count, so this runs after fvar) is tried first, then plain CFF. Cached for reuse
@@ -1018,7 +1023,7 @@ namespace Avalonia.Media
 
         /// <summary>
         /// Gets the weight the name of the named instance at the weight of <paramref name="variation"/>
-        /// states, or the weight of the font when there is no such instance.
+        /// states, or the normal weight when there is no such instance.
         /// </summary>
         private static FontWeight GetNamedInstanceWeight(GlyphTypeface source, NormalizedVariationPosition variation)
         {
@@ -1037,11 +1042,10 @@ namespace Avalonia.Media
                 }
 
                 // Style words are read after the family name.
-                return new Typeface(new FontFamily("Family " + instance.Name), FontStyle.Normal, source.Weight)
-                    .Normalize(out _).Weight;
+                return new Typeface(new FontFamily("Family " + instance.Name)).Normalize(out _).Weight;
             }
 
-            return source.Weight;
+            return FontWeight.Normal;
         }
 
         /// <summary>
@@ -1144,17 +1148,16 @@ namespace Avalonia.Media
                 return default;
             }
 
-            var index = FindPlatformNamedInstance(instance, RootTypeface.Weight, RootTypeface.Stretch);
-
-            return index < 0 ? default : CreateNormalizedPosition(null, index);
+            return FindPlatformInstancePosition(instance, RootTypeface.Weight, RootTypeface.Stretch);
         }
 
         /// <summary>
-        /// Finds the named instance a platform applied inside a typeface whose tables describe the
+        /// Finds the position of the named instance a platform applied inside a typeface whose tables describe the
         /// default instance.
         /// </summary>
         /// <remarks>
         /// An instance the platform names is taken when its advances match what the platform draws.
+        /// Apple's platforms name it by its PostScript name and draw it at an optical size of their own.
         /// Otherwise the candidates are the default instance and the named instances whose weight
         /// and width match the face the platform reports, and the one whose advances match the
         /// drawn advances wins, the default instance on a tie. Weight and width alone do not tell
@@ -1165,9 +1168,9 @@ namespace Avalonia.Media
         /// <param name="platform">The platform typeface.</param>
         /// <param name="designWeight">The weight the OS/2 table declares for the default instance.</param>
         /// <param name="designStretch">The stretch the OS/2 table declares for the default instance.</param>
-        /// <returns>The index of the named instance, or -1 for the default instance.</returns>
-        private int FindPlatformNamedInstance(IPlatformVariableInstance platform, FontWeight designWeight,
-            FontStretch designStretch)
+        /// <returns>The position of the named instance, or the default position for the default instance.</returns>
+        private NormalizedVariationPosition FindPlatformInstancePosition(IPlatformVariableInstance platform,
+            FontWeight designWeight, FontStretch designStretch)
         {
             var fvar = _fvarTable!;
             var instances = fvar.Instances;
@@ -1175,7 +1178,7 @@ namespace Avalonia.Media
 
             if (instances.IsEmpty || hmTable is null || GlyphCount < 2)
             {
-                return -1;
+                return default;
             }
 
             var sampleCount = Math.Min(GlyphCount - 1, 64);
@@ -1197,12 +1200,34 @@ namespace Avalonia.Media
             if (platform.TryGetNamedInstanceIndex(out var named) && (uint)named < (uint)instances.Length &&
                 (!canMeasure || CountMismatches(CreateNormalizedPosition(null, named)) <= tolerance))
             {
-                return named;
+                return CreateNormalizedPosition(null, named);
+            }
+
+            if (platform.InstancePostScriptName is { Length: > 0 } postScriptName &&
+                FindInstanceByPostScriptName(postScriptName) is { } index)
+            {
+                var position = CreateNormalizedPosition(null, index);
+
+                if (canMeasure && CountMismatches(position) > tolerance)
+                {
+                    // CoreText sets the optical size to the size of the font, which is 12 points for a
+                    // typeface matched without a size.
+                    var atDefaultSize = CreateNormalizedPosition(
+                        new FontVariationSettings(new[] { new FontVariation(FvarAxisTags.OpticalSize, 12) }), index);
+
+                    if (CountMismatches(atDefaultSize) <= tolerance)
+                    {
+                        return atDefaultSize;
+                    }
+                }
+
+                // The name alone identifies the instance: a font without HVAR has no advances to compare.
+                return position;
             }
 
             if (!canMeasure)
             {
-                return -1;
+                return default;
             }
 
             var weight = platform.InstanceWeight;
@@ -1238,7 +1263,7 @@ namespace Avalonia.Media
                 }
             }
 
-            return bestMismatches <= tolerance ? best : -1;
+            return bestMismatches <= tolerance && best >= 0 ? CreateNormalizedPosition(null, best) : default;
 
             float? GetDefaultValue(OpenTypeTag tag)
             {
@@ -1292,6 +1317,43 @@ namespace Avalonia.Media
 
                 return count;
             }
+        }
+
+        /// <summary>
+        /// Finds the named instance with the given PostScript name. An instance the font does not name gets
+        /// the name CoreText composes: Skia-Regular_Light-Extended for the instance Light Extended.
+        /// </summary>
+        private int? FindInstanceByPostScriptName(string postScriptName)
+        {
+            if (_nameTable is null)
+            {
+                return null;
+            }
+
+            var culture = (ushort)CultureInfo.InvariantCulture.LCID;
+            string? fontName = null;
+
+            foreach (var instance in _fvarTable!.Instances)
+            {
+                string instanceName;
+
+                if (instance.PostScriptNameId is { } nameId)
+                {
+                    instanceName = _nameTable.GetNameById(culture, (ushort)nameId);
+                }
+                else
+                {
+                    fontName ??= _nameTable.GetNameById(culture, KnownNameIds.PostscriptName);
+                    instanceName = fontName + "_" + instance.Name.Replace(' ', '-');
+                }
+
+                if (string.Equals(instanceName, postScriptName, StringComparison.Ordinal))
+                {
+                    return instance.Index;
+                }
+            }
+
+            return null;
         }
 
         private static ushort GetFontDesignEmHeight(HeadTable? headTable)

@@ -36,6 +36,15 @@ namespace Avalonia.Skia
 
         public FontStretch InstanceStretch => (FontStretch)MatchedTypeface.FontWidth;
 
+        /// <remarks>
+        /// CoreText gives every named instance a PostScript name of its own. The other platforms report
+        /// the name of the default instance or identify the instance by its index.
+        /// </remarks>
+        public string? InstancePostScriptName => IsApplePlatform ? MatchedTypeface.PostScriptName : null;
+
+        private static bool IsApplePlatform => OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ||
+                                               OperatingSystem.IsMacCatalyst() || OperatingSystem.IsTvOS();
+
         public bool TryGetNamedInstanceIndex(out int instanceIndex)
         {
             instanceIndex = -1;
@@ -43,8 +52,7 @@ namespace Avalonia.Skia
             // FreeType, which Skia's fontconfig font manager draws with, carries a named instance
             // in the high 16 bits of the face index, one-based. DirectWrite always reports 0, and
             // CoreText builds a whole font file to answer, so neither is asked.
-            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ||
-                OperatingSystem.IsMacCatalyst() || OperatingSystem.IsTvOS())
+            if (OperatingSystem.IsWindows() || IsApplePlatform)
             {
                 return false;
             }

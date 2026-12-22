@@ -32,6 +32,16 @@ namespace Avalonia.Base.UnitTests.Media
         }
 
         [Fact]
+        public void Default_Position_Should_Report_The_Weight_Of_Its_Name()
+        {
+            // The OS/2 table of the font Skia declares 5 as its weight.
+            var typeface = CreateMultipleOfNormalFont(os2Weight: 5);
+
+            Assert.Equal(FontWeight.Normal, typeface.Weight);
+            Assert.Equal(FontWeight.Bold, typeface.WithVariations(FontVariationSettings.Parse("wght=1.75")).Weight);
+        }
+
+        [Fact]
         public void Position_Without_A_Named_Instance_Should_Keep_The_Weight_Of_The_Font()
         {
             var typeface = CreateMultipleOfNormalFont();
@@ -106,9 +116,9 @@ namespace Avalonia.Base.UnitTests.Media
         /// <summary>
         /// Inter with its weight axis and named instances divided by 400.
         /// </summary>
-        private static GlyphTypeface CreateMultipleOfNormalFont()
+        private static GlyphTypeface CreateMultipleOfNormalFont(ushort os2Weight = 400)
         {
-            return SyntheticFont.FromAsset(SyntheticFont.Assets.InterVariable).Mutate("fvar", table =>
+            return SyntheticFont.FromAsset(SyntheticFont.Assets.InterVariable).PatchUInt16("OS/2", 4, os2Weight).Mutate("fvar", table =>
             {
                 var axes = BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(4));
                 var axisCount = BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(8));
