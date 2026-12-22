@@ -395,9 +395,9 @@ namespace Avalonia.Media.Fonts
 
             // The provider owns one parsed face per registered font, so descriptors over the same
             // face share its identity and the collection clones the face once for all of them.
-            internal override object Identity => _face;
+            internal override object Source => _face;
 
-            public override bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+            internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {
                 fontMemory = null;
 

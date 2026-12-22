@@ -22,10 +22,7 @@ namespace Avalonia.Media.Fonts.Tables
             IsFixedPitch = isFixedPitch;
         }
 
-        public static PostTable Load(GlyphTypeface glyphTypeface)
-        {
-            return Load(glyphTypeface.FontMemory);
-        }
+        public static PostTable Load(GlyphTypeface glyphTypeface) => Load(glyphTypeface.FontMemory);
 
         public static PostTable Load(IFontMemory fontMemory)
         {

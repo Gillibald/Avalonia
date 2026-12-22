@@ -95,64 +95,77 @@ namespace Avalonia.Skia
 
         public IPlatformTypeface CreateTypeface(GlyphTypeface glyphTypeface)
         {
-            if (glyphTypeface.FontMemory is SfntFace face)
+            switch (glyphTypeface.FontMemory)
             {
-                // The lease keeps the font file bytes alive until Skia releases the data; the pin
-                // handle lives in the release closure so the pointer stays valid for memory that
-                // is not natively allocated as well. Disposal order in the closure matters: unpin
-                // before the lease release can dispose the underlying memory owner.
-                var lease = face.Clone();
+                // The matched typeface draws the instance the platform applied inside it. Another
+                // position of the font is not in it, so it is loaded like a font file.
+                case SkiaFontMemory matched when matched.Face is null || glyphTypeface.VariationAxes.Count == 0 ||
+                                                 glyphTypeface.VariationPosition.Equals(glyphTypeface.GetPlatformInstancePosition()):
+                    return new SkiaTypeface(matched.MatchedTypeface, ownsTypeface: false);
 
-                if (!lease.TryGetFontFileData(out var data, out var faceIndex))
-                {
-                    lease.Dispose();
+                case SkiaFontMemory matched:
+                    return new SkiaTypeface(CreateSKTypeface(matched.Face!));
 
-                    throw new InvalidOperationException(
-                        "The glyph typeface's font memory cannot provide the font file data needed to create a render typeface.");
-                }
+                case SfntFace face:
+                    return new SkiaTypeface(CreateSKTypeface(face));
 
-                var handle = data.Pin();
+                default:
+                    throw new InvalidOperationException("The glyph typeface has no font data Skia can draw from.");
+            }
+        }
 
-                SKData skData;
+        private static SKTypeface CreateSKTypeface(SfntFace source)
+        {
+            // Skia reads the font data for as long as it uses the typeface, so the release callback
+            // holds a reference to it.
+            var face = source.Clone();
 
-                unsafe
-                {
-                    skData = SKData.Create((IntPtr)handle.Pointer, data.Length, (_, _) =>
-                    {
-                        handle.Dispose();
-                        lease.Dispose();
-                    });
-                }
+            if (!face.TryGetFontFileData(out var data, out var faceIndex))
+            {
+                face.Dispose();
 
-                // SkiaSharp cannot create a typeface at variation coordinates, so the face of a
-                // varied glyph typeface is the default instance; ManagedGlyphOutlines keeps
-                // varied runs and their geometry off it.
-                using (skData)
-                {
-                    if (SKTypeface.FromData(skData, faceIndex) is { } skTypeface)
-                    {
-                        return new SkiaTypeface(skTypeface);
-                    }
-                }
-
-                // Some of Skia's ports load only the first face of a collection (the macOS one
-                // creates nothing for a later index): a standalone copy of the face's tables is
-                // a first face everywhere.
-                if (face.TryCreateStandaloneFontData(out var standalone))
-                {
-                    using var standaloneData = SKData.CreateCopy(standalone);
-
-                    if (SKTypeface.FromData(standaloneData, 0) is { } standaloneTypeface)
-                    {
-                        return new SkiaTypeface(standaloneTypeface);
-                    }
-                }
-
-                throw new InvalidOperationException("Skia could not create a typeface from the font data.");
+                throw new InvalidOperationException("The font data has been disposed.");
             }
 
-            throw new InvalidOperationException(
-                "The glyph typeface's font memory cannot provide font data for the render typeface.");
+            if (CreateSKTypeface(data, faceIndex, face) is { } typeface)
+            {
+                return typeface;
+            }
+
+            // On macOS Skia creates a typeface only for the first face of a collection file, so the face is
+            // made the first in a private view of the file.
+            if (source.TryMapAsFirstFace(out var mapped) &&
+                CreateSKTypeface(mapped.Memory, 0, mapped) is { } mappedTypeface)
+            {
+                return mappedTypeface;
+            }
+
+            // A font that was not loaded from a file is copied. The tables of one face are a font file of
+            // their own.
+            if (source.TryCreateStandaloneFontData(out var standalone) &&
+                CreateSKTypeface(standalone, 0, null) is { } standaloneTypeface)
+            {
+                return standaloneTypeface;
+            }
+
+            throw new InvalidOperationException("Skia could not create a typeface from the font data.");
+        }
+
+        /// <summary>
+        /// Creates a typeface that reads the font data in place. The owner is disposed when Skia no longer
+        /// uses the data, also if it creates no typeface.
+        /// </summary>
+        private static unsafe SKTypeface? CreateSKTypeface(ReadOnlyMemory<byte> data, int faceIndex, IDisposable? owner)
+        {
+            var handle = data.Pin();
+
+            using var skData = SKData.Create((IntPtr)handle.Pointer, data.Length, (_, _) =>
+            {
+                handle.Dispose();
+                owner?.Dispose();
+            });
+
+            return SKTypeface.FromData(skData, faceIndex);
         }
 
         public IGeometryImpl BuildGlyphRunGeometry(GlyphRun glyphRun)

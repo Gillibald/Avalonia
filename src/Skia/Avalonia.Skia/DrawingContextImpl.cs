@@ -22,7 +22,8 @@ namespace Avalonia.Skia
         IDrawingContextImplWithEffects,
         IDrawingContextImplWithLayers,
         IAlphaGlyphMaskContext,
-        ITransformedGlyphContext
+        ITransformedGlyphContext,
+        IDrawingContextImplWithBackdropSupport
     {
         private IDisposable?[]? _disposables;
         // TODO: Get rid of this value, it's currently used to calculate intermediate sizes for tile brushes
@@ -58,6 +59,9 @@ namespace Avalonia.Skia
         private readonly ISkiaGpuRenderSession? _session;
         private bool _leased;
         private bool _useOpacitySaveLayer;
+        // Number of open intermediate layers (effect, opacity mask, PushLayer, opacity). Plain clip and
+        // transform saves are not counted. See IsBackdropSamplingSafe.
+        private int _intermediateLayerDepth;
 
         /// <summary>
         /// Context create info.
@@ -1326,12 +1330,12 @@ namespace Avalonia.Skia
             // Get a round rect from the cache.
             var roundRect = SKRoundRectCache.Shared.Get();
 
-            roundRect.SetRectRadii(rc,
-                new[]
-                {
-                    clip.RadiiTopLeft.ToSKPoint(), clip.RadiiTopRight.ToSKPoint(),
-                    clip.RadiiBottomRight.ToSKPoint(), clip.RadiiBottomLeft.ToSKPoint(),
-                });
+            Span<SKPoint> radii = stackalloc SKPoint[4]
+            {
+                clip.RadiiTopLeft.ToSKPoint(), clip.RadiiTopRight.ToSKPoint(),
+                clip.RadiiBottomRight.ToSKPoint(), clip.RadiiBottomLeft.ToSKPoint(),
+            };
+            roundRect.SetRectRadii(rc, radii);
 
             Canvas.ClipRoundRect(roundRect, antialias:true);
             TrackShapeClip(clip.Rect);
@@ -1363,6 +1367,7 @@ namespace Avalonia.Skia
             PrepareCanvas(GlyphBatchFlushReason.Layer);
             _saveLayerDepth++;
             Canvas.SaveLayer(bounds.ToSKRect(), null!);
+            _intermediateLayerDepth++;
         }
 
         public void PopLayer()
@@ -1370,6 +1375,7 @@ namespace Avalonia.Skia
             PrepareCanvas(GlyphBatchFlushReason.Layer);
             _saveLayerDepth--;
             RestoreCanvas();
+            _intermediateLayerDepth--;
         }
 
         /// <inheritdoc />
@@ -1407,6 +1413,8 @@ namespace Avalonia.Skia
                 {
                     Canvas.SaveLayer(new SKPaint { ColorF = new SKColorF(0, 0, 0, (float)opacity) });
                 }
+
+                _intermediateLayerDepth++;
             }
             else
             {
@@ -1424,6 +1432,7 @@ namespace Avalonia.Skia
                 PrepareCanvas(GlyphBatchFlushReason.Layer);
                 _saveLayerDepth--;
                 RestoreCanvas();
+                _intermediateLayerDepth--;
             }
             else
             {
@@ -1516,11 +1525,28 @@ namespace Avalonia.Skia
         {
             PrepareCanvas(GlyphBatchFlushReason.Layer);
 
-            var paint = SKPaintCache.Shared.Get();
+            Canvas.SaveLayer(bounds.ToSKRect(), null);
+            _intermediateLayerDepth++;
 
             _saveLayerDepth++;
-            Canvas.SaveLayer(bounds.ToSKRect(), paint);
-            _maskStack.Push((Canvas.TotalMatrix, CreatePaint(paint, mask, bounds)));
+
+            // Mask paints are a plain color or shader, so DstIn applies the mask straight to the layer.
+            // The content of the layer gets the multiply opacity when it is drawn. The mask must not apply it a
+            // second time.
+            var contentOpacity = _currentOpacity;
+            _currentOpacity = 1;
+            PaintWrapper maskPaint;
+            try
+            {
+                maskPaint = CreatePaint(SKPaintCache.Shared.Get(), mask, bounds);
+            }
+            finally
+            {
+                _currentOpacity = contentOpacity;
+            }
+
+            maskPaint.Paint.BlendMode = SKBlendMode.DstIn;
+            _maskStack.Push((Canvas.TotalMatrix, maskPaint));
         }
 
         /// <inheritdoc />
@@ -1528,12 +1554,6 @@ namespace Avalonia.Skia
         {
             PrepareCanvas(GlyphBatchFlushReason.Layer);
 
-            var paint = SKPaintCache.Shared.Get();
-            paint.BlendMode = SKBlendMode.DstIn;
-            
-            Canvas.SaveLayer(paint);
-            SKPaintCache.Shared.ReturnReset(paint);
-            
             var (transform, paintWrapper) = _maskStack.Pop();
             Canvas.SetMatrix(transform);
             using (paintWrapper)
@@ -1544,9 +1564,8 @@ namespace Avalonia.Skia
             SKPaintCache.Shared.Return(paintWrapper.Paint);
 
             RestoreCanvas();
-
             _saveLayerDepth--;
-            RestoreCanvas();
+            _intermediateLayerDepth--;
         }
 
         /// <inheritdoc />
@@ -1601,6 +1620,8 @@ namespace Avalonia.Skia
         }
         public object? GetFeature(Type t)
         {
+            if (t == typeof(IPartialPresentationFeature))
+                return (_session as ISkiaGpuRenderSessionWithPartialPresentation)?.PartialPresentation;
             if (t == typeof(ISkiaSharpApiLeaseFeature))
                 return new SkiaLeaseFeature(this);
             return null;

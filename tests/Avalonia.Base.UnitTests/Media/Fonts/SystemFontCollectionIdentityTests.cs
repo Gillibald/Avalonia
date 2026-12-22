@@ -128,9 +128,9 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 _identity = identity;
             }
 
-            internal override object? Identity => _identity;
+            internal override object Source => _identity ?? this;
 
-            public override bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+            internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {
                 _provider.LoadCount++;
 

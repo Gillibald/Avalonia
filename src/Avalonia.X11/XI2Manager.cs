@@ -102,6 +102,7 @@ namespace Avalonia.X11
                 PressureXIValuatorClassInfo = null;
                 TouchMajorXIValuatorClassInfo = null;
                 TouchMinorXIValuatorClassInfo = null;
+                IsPen = false;
 
                 foreach (var xiValuatorClassInfo in Valuators)
                 {
@@ -109,6 +110,7 @@ namespace Avalonia.X11
                         xiValuatorClassInfo.Label == pressureAtomPen)
                     {
                         PressureXIValuatorClassInfo = xiValuatorClassInfo;
+                        IsPen |= xiValuatorClassInfo.Label == pressureAtomPen;
                     }
                     else if (xiValuatorClassInfo.Label == touchMajorAtom)
                     {
@@ -156,10 +158,10 @@ namespace Avalonia.X11
                 UpdateKnownValuator();
             }
 
-            public bool HasPressureValuator()
-            {
-                return PressureXIValuatorClassInfo is not null;
-            }
+            /// <summary>
+            /// Whether the current slave device is a pen, i.e. reports the pen pressure axis.
+            /// </summary>
+            public bool IsPen { get; private set; }
 
             public bool IsEraser => _currentSlaveIsEraser;
             public string? Name => _currentSlaveName;
@@ -418,8 +420,9 @@ namespace Avalonia.X11
             if (ev.Type == XiEventType.XI_Motion)
             {
                 Vector scrollDelta = default;
+                Vector rawScrollDelta = default;
                 var rawPointerPoint = new RawPointerPoint() { Position = ev.Position };
-                IInputDevice device = _pointerDevice.HasPressureValuator() ? client.PenDevice : client.MouseDevice;
+                IInputDevice device = _pointerDevice.IsPen ? client.PenDevice : client.MouseDevice;
 
                 foreach (var v in ev.Valuators)
                 {
@@ -432,10 +435,17 @@ namespace Avalonia.X11
                             if (old == 0)
                                 continue;
                             var diff = (old - v.Value) / scroller.Increment;
+                            var rawDiff = v.Value - old;
                             if (scroller.ScrollType == XiScrollType.Horizontal)
+                            {
                                 scrollDelta = scrollDelta.WithX(scrollDelta.X + diff);
+                                rawScrollDelta = rawScrollDelta.WithX(rawScrollDelta.X + rawDiff);
+                            }
                             else
+                            {
                                 scrollDelta = scrollDelta.WithY(scrollDelta.Y + diff);
+                                rawScrollDelta = rawScrollDelta.WithY(rawScrollDelta.Y + rawDiff);
+                            }
 
                         }
                     }
@@ -445,7 +455,12 @@ namespace Avalonia.X11
 
                 if (scrollDelta != default)
                     client.ScheduleXI2Input(new RawMouseWheelEventArgs(device, ev.Timestamp,
-                        client.InputRoot, ev.Position, scrollDelta, eventModifiers));
+                        client.InputRoot, ev.Position, scrollDelta, eventModifiers)
+                    {
+                        PlatformDeltaInfo = new PointerWheelPlatformDeltaInfo(
+                            KnownPointerWheelPlatformDeltaFormats.X11,
+                            rawScrollDelta, PointerWheelPlatformDeltaUnit.DeviceUnits)
+                    });
                 if (_pointerDevice.HasMotion(ev))
                     client.ScheduleXI2Input(new RawPointerEventArgs(device, ev.Timestamp, client.InputRoot,
                         RawPointerEventType.Move, rawPointerPoint, eventModifiers));
@@ -464,7 +479,12 @@ namespace Avalonia.X11
                 
                 if (scrollDelta.HasValue)
                     client.ScheduleXI2Input(new RawMouseWheelEventArgs(client.MouseDevice, ev.Timestamp,
-                        client.InputRoot, ev.Position, scrollDelta.Value, eventModifiers));
+                        client.InputRoot, ev.Position, scrollDelta.Value, eventModifiers)
+                    {
+                        PlatformDeltaInfo = new PointerWheelPlatformDeltaInfo(
+                            KnownPointerWheelPlatformDeltaFormats.X11,
+                            scrollDelta.Value, PointerWheelPlatformDeltaUnit.Detents)
+                    });
             }
 
             if (ev.Type == XiEventType.XI_ButtonPress || ev.Type == XiEventType.XI_ButtonRelease)
@@ -482,7 +502,7 @@ namespace Avalonia.X11
 
                 if (type.HasValue)
                 {
-                    IInputDevice device = _pointerDevice.HasPressureValuator() ? client.PenDevice : client.MouseDevice;
+                    IInputDevice device = _pointerDevice.IsPen ? client.PenDevice : client.MouseDevice;
                     var pointerPoint = new RawPointerPoint() { Position = ev.Position };
 
                     SetPenSpecificValues(ev, ref pointerPoint);

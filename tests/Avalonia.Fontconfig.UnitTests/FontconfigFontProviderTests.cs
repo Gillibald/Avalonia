@@ -138,7 +138,7 @@ namespace Avalonia.Fontconfig.UnitTests
             foreach (var familyName in new[] { "Cantarell", "Ubuntu Sans", "Ubuntu" })
             {
                 if (provider.TryGetFamilyFaces(familyName, out var candidates) &&
-                    candidates.Any(face => face.AxisValues is not null))
+                    candidates.Any(face => face.VariationSettings is not null))
                 {
                     faces = candidates;
                     break;
@@ -155,7 +155,7 @@ namespace Avalonia.Fontconfig.UnitTests
             {
                 Assert.True(keys.Add((face.Style, face.Weight, face.Stretch)),
                     $"{face.FamilyName} {face.Style} {face.Weight} {face.Stretch} is listed twice.");
-                Assert.NotNull(face.AxisValues);
+                Assert.NotNull(face.VariationSettings);
             }
         }
 
@@ -225,7 +225,7 @@ namespace Avalonia.Fontconfig.UnitTests
         {
             // A named instance reports the properties of its own position, which the collection
             // moves the loaded face to.
-            if (face.AxisValues is not null)
+            if (face.VariationSettings is not null)
             {
                 return;
             }

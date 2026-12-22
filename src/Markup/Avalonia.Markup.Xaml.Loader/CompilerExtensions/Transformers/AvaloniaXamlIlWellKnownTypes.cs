@@ -13,6 +13,8 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
     sealed class AvaloniaXamlIlWellKnownTypes
     {
         public IXamlType RuntimeHelpers { get; }
+        public IXamlMethod GetPropertyInfoFromPointers { get; }
+        public IXamlMethod GetTypedPropertyInfoFromPointers { get; }
         public IXamlType AvaloniaObject { get; }
         public IXamlType BindingPriority { get; }
         public IXamlType AvaloniaObjectExtensions { get; }
@@ -49,13 +51,17 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
         public IXamlMethod INameScopeRegister { get; }
         public IXamlMethod INameScopeComplete { get; }
         public IXamlType IPropertyInfo { get; }
-        public IXamlType ClrPropertyInfo { get; }
         public IXamlType IPropertyInfoT { get; }
-        public IXamlType ClrPropertyInfoT { get; }
         public IXamlType IPropertyAccessor { get; }
         public IXamlType PropertyInfoAccessorFactory { get; }
         public IXamlType CompiledBinding { get; }
         public IXamlType CompiledBindingPathBuilder { get; }
+        public IXamlMethod CompiledBindingPathBuilderProperty { get; }
+        public IXamlMethod CompiledBindingPathBuilderPropertyWithNull { get; }
+        public IXamlMethod CompiledBindingPathBuilderMethod { get; }
+        public IXamlMethod CompiledBindingPathBuilderMethodWithNull { get; }
+        public IXamlType RuntimeMethodHandle { get; }
+        public IXamlType RuntimeTypeHandle { get; }
         public IXamlType CompiledBindingPath { get; }
         public IXamlType CompiledBindingExtension { get; }
 
@@ -81,6 +87,8 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
         public IXamlType FontFamily { get; }
         public IXamlConstructor FontFamilyConstructorUriName { get; }
         public IXamlType Thickness { get; }
+        public IXamlConstructor ThicknessUniformConstructor { get; }
+        public IXamlConstructor ThicknessPairConstructor { get; }
         public IXamlConstructor ThicknessFullConstructor { get; }
         public IXamlType ThemeVariant { get; }
         public IXamlType Point { get; }
@@ -92,6 +100,8 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
         public IXamlType Matrix { get; }
         public IXamlConstructor MatrixFullConstructor { get; }
         public IXamlType CornerRadius { get; }
+        public IXamlConstructor CornerRadiusUniformConstructor { get; }
+        public IXamlConstructor CornerRadiusPairConstructor { get; }
         public IXamlConstructor CornerRadiusFullConstructor { get; }
         public IXamlType RelativeUnit { get; }
         public IXamlType RelativePoint { get; }
@@ -192,6 +202,10 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
         public AvaloniaXamlIlWellKnownTypes(IXamlTypeSystem typeSystem)
         {
             RuntimeHelpers = typeSystem.GetType("Avalonia.Markup.Xaml.XamlIl.Runtime.XamlIlRuntimeHelpers");
+            GetPropertyInfoFromPointers = RuntimeHelpers.GetMethod(m =>
+                m.Name == "GetPropertyInfoFromPointers" && m.IsGenericMethod);
+            GetTypedPropertyInfoFromPointers = RuntimeHelpers.GetMethod(m =>
+                m.Name == "GetTypedPropertyInfoFromPointers" && m.IsGenericMethod);
 
             XamlIlTypes = typeSystem.WellKnownTypes;
             AvaloniaObject = typeSystem.GetType("Avalonia.AvaloniaObject");
@@ -249,9 +263,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             AvaloniaObjectSetValueMethod = AvaloniaObject.GetMethod("SetValue", IDisposable,
                 false, AvaloniaProperty, XamlIlTypes.Object, BindingPriority);
             IPropertyInfo = typeSystem.GetType("Avalonia.Data.Core.IPropertyInfo");
-            ClrPropertyInfo = typeSystem.GetType("Avalonia.Data.Core.ClrPropertyInfo");
             IPropertyInfoT = typeSystem.GetType("Avalonia.Data.Core.IPropertyInfo`2");
-            ClrPropertyInfoT = typeSystem.GetType("Avalonia.Data.Core.ClrPropertyInfo`2");
             IPropertyAccessor = typeSystem.GetType("Avalonia.Data.Core.Plugins.IPropertyAccessor");
             PropertyInfoAccessorFactory = typeSystem.GetType("Avalonia.Markup.Xaml.MarkupExtensions.CompiledBindings.PropertyInfoAccessorFactory");
             CompiledBinding = typeSystem.GetType("Avalonia.Data.CompiledBinding");
@@ -274,6 +286,22 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             TaskOfT = typeSystem.GetType("System.Threading.Tasks.Task`1");
             IDictionaryT = typeSystem.GetType("System.Collections.Generic.IDictionary`2");
             WeakReferenceOfT = typeSystem.GetType("System.WeakReference`1");
+            RuntimeMethodHandle = typeSystem.GetType("System.RuntimeMethodHandle");
+            RuntimeTypeHandle = typeSystem.GetType("System.RuntimeTypeHandle");
+            var accessorFactoryType = XamlIlTypes.GetFuncOfT(3).MakeGenericType(
+                WeakReferenceOfT.MakeGenericType(XamlIlTypes.Object), IPropertyInfo, IPropertyAccessor);
+            CompiledBindingPathBuilderProperty = CompiledBindingPathBuilder.GetMethod(
+                new FindMethodMethodSignature("Property", CompiledBindingPathBuilder,
+                    IPropertyInfo, accessorFactoryType));
+            CompiledBindingPathBuilderPropertyWithNull = CompiledBindingPathBuilder.GetMethod(
+                new FindMethodMethodSignature("Property", CompiledBindingPathBuilder,
+                    IPropertyInfo, accessorFactoryType, XamlIlTypes.Boolean));
+            CompiledBindingPathBuilderMethod = CompiledBindingPathBuilder.GetMethod(
+                new FindMethodMethodSignature("Method", CompiledBindingPathBuilder,
+                    RuntimeMethodHandle, RuntimeTypeHandle));
+            CompiledBindingPathBuilderMethodWithNull = CompiledBindingPathBuilder.GetMethod(
+                new FindMethodMethodSignature("Method", CompiledBindingPathBuilder,
+                    RuntimeMethodHandle, RuntimeTypeHandle, XamlIlTypes.Boolean));
             IObservableOfT = typeSystem.GetType("System.IObservable`1");
             FontFamily = typeSystem.GetType("Avalonia.Media.FontFamily");
             FontFamilyConstructorUriName = FontFamily.GetConstructor(new List<IXamlType> { Uri, XamlIlTypes.String });
@@ -289,11 +317,15 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             }
 
             (Thickness, ThicknessFullConstructor) = GetNumericTypeInfo("Avalonia.Thickness", XamlIlTypes.Double, 4);
+            ThicknessUniformConstructor = Thickness.GetConstructor([XamlIlTypes.Double]);
+            ThicknessPairConstructor = Thickness.GetConstructor([XamlIlTypes.Double, XamlIlTypes.Double]);
             (Point, PointFullConstructor) = GetNumericTypeInfo("Avalonia.Point", XamlIlTypes.Double, 2);
             (Vector, VectorFullConstructor) = GetNumericTypeInfo("Avalonia.Vector", XamlIlTypes.Double, 2);
             (Size, SizeFullConstructor) = GetNumericTypeInfo("Avalonia.Size", XamlIlTypes.Double, 2);
             (Matrix, MatrixFullConstructor) = GetNumericTypeInfo("Avalonia.Matrix", XamlIlTypes.Double, 6);
             (CornerRadius, CornerRadiusFullConstructor) = GetNumericTypeInfo("Avalonia.CornerRadius", XamlIlTypes.Double, 4);
+            CornerRadiusUniformConstructor = CornerRadius.GetConstructor([XamlIlTypes.Double]);
+            CornerRadiusPairConstructor = CornerRadius.GetConstructor([XamlIlTypes.Double, XamlIlTypes.Double]);
 
             RelativeUnit = typeSystem.GetType("Avalonia.RelativeUnit");
             RelativePoint = typeSystem.GetType("Avalonia.RelativePoint");

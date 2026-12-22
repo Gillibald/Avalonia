@@ -33,7 +33,7 @@ using Avalonia.X11.XShm;
 
 namespace Avalonia.X11
 {
-    internal unsafe partial class X11Window : IWindowImpl, IPopupImpl, IXI2Client,
+    internal unsafe partial class X11Window : IWindowImpl, IPopupWithKindImpl, IXI2Client,
         IX11OptionsToplevelImplFeature, IXdndWindow
     {
         private readonly AvaloniaX11Platform _platform;
@@ -42,6 +42,9 @@ namespace Avalonia.X11
         private readonly X11Info _x11;
         private XConfigureEvent? _configure;
         private PixelPoint? _configurePoint;
+        // Serial of the last XConfigureWindow request whose size we applied to _realSize ourselves (see Resize).
+        // The size in ConfigureNotify events generated before the server processed that request is stale.
+        private ulong _selfResizeRequestSerial;
         private bool _triggeredExpose;
         private IInputRoot? _inputRoot;
         private readonly MouseDevice _mouse;
@@ -188,7 +191,8 @@ namespace Avalonia.X11
             if (_useRenderWindow)
             {
                 var renderValueMask = SetWindowValuemask.BorderPixel | SetWindowValuemask.BitGravity |
-                                      SetWindowValuemask.WinGravity | SetWindowValuemask.BackingStore;
+                                      SetWindowValuemask.WinGravity | SetWindowValuemask.BackingStore |
+                                      SetWindowValuemask.BackPixel;
                 // A window with a non-default visual must be created with a matching colormap, otherwise X11
                 // raises BadMatch. This is required by nvidia when a custom visual is selected for the EGL config.
                 if (visualInfo != null)
@@ -234,6 +238,13 @@ namespace Avalonia.X11
                 
                 SetWmClass(_handle, _platform.Options.WmClass);
             }
+            else if (_popup)
+            {
+                // Window managers ignore override-redirect windows, but XWayland compositors (e.g. Hyprland) focus
+                // them when they are mapped unless they have a popup window type.
+                SetNetWmWindowType(_x11.Atoms._NET_WM_WINDOW_TYPE_POPUP_MENU);
+                SetWmClass(_handle, _platform.Options.WmClass);
+            }
 
             var surfaces = new List<IPlatformRenderSurface>
             {
@@ -252,7 +263,8 @@ namespace Avalonia.X11
             
             if (egl != null)
                 surfaces.Insert(0,
-                    new EglGlPlatformSurface(new SurfaceInfo(this, _x11.DeferredDisplay, _handle, _renderHandle)));
+                    new EglGlPlatformSurface(new SurfaceInfo(this, _x11.DeferredDisplay, _handle, _renderHandle),
+                        _platform.Options.UsePartialPresentation ?? false));
             if (glx != null)
                 surfaces.Insert(0, new GlxGlPlatformSurface(new SurfaceInfo(this, _x11.DeferredDisplay, _handle, _renderHandle)));
 
@@ -368,27 +380,30 @@ namespace Avalonia.X11
                 || _windowDecorations == WindowDecorations.None) 
                 decorations = 0;
 
-            var isDisabled = !IsEnabled;
+            // Don't restrict a maximized or fullscreen window: some window managers (e.g. openbox)
+            // leave the maximized state when the window can no longer be resized or maximized.
+            var restrictGeometry = !IsEnabled &&
+                                   _lastWindowState is not (WindowState.Maximized or WindowState.FullScreen);
 
-            if (!_canResize || isDisabled)
+            if (!_canResize || restrictGeometry)
             {
                 functions &= ~MotifFunctions.Resize;
                 decorations &= ~MotifDecorations.ResizeH;
             }
 
-            if (!_canMinimize || isDisabled)
+            if (!_canMinimize || restrictGeometry)
             {
                 functions &= ~MotifFunctions.Minimize;
                 decorations &= ~MotifDecorations.Minimize;
             }
 
-            if (!_canMaximize || isDisabled)
+            if (!_canMaximize || restrictGeometry)
             {
                 functions &= ~MotifFunctions.Maximize;
                 decorations &= ~MotifDecorations.Maximize;
             }
 
-            UpdateSizeHints(null, isDisabled);
+            UpdateSizeHints(null, restrictGeometry);
 
             var hints = new MotifWmHints
             {
@@ -526,7 +541,7 @@ namespace Avalonia.X11
 
         public IPlatformRenderSurface[] Surfaces { get; }
         public Action<RawInputEventArgs>? Input { get; set; }
-        public Action<Rect>? Paint { get; set; }
+        public Action<ITopLevelImpl.PaintOptions?>? Paint { get; set; }
         public Action<Size, WindowResizeReason>? Resized { get; set; }
         //TODO
         public Action<double>? ScalingChanged { get; set; }
@@ -665,7 +680,12 @@ namespace Avalonia.X11
                                 : new Vector(-1, 0);
                     ScheduleInput(new RawMouseWheelEventArgs(_mouse, (ulong)ev.ButtonEvent.time.ToInt64(),
                         _inputRoot, new Point(ev.ButtonEvent.x, ev.ButtonEvent.y), delta,
-                        ev.ButtonEvent.state.ToRawInputModifiers()), ref ev);
+                        ev.ButtonEvent.state.ToRawInputModifiers())
+                    {
+                        PlatformDeltaInfo = new PointerWheelPlatformDeltaInfo(
+                            KnownPointerWheelPlatformDeltaFormats.X11,
+                            delta, PointerWheelPlatformDeltaUnit.Detents)
+                    }, ref ev);
                 }
                 
             }
@@ -708,8 +728,16 @@ namespace Avalonia.X11
                         var npos = _configurePoint.Value;
                         _configure = null;
                         _configurePoint = null;
-                        
-                        var nsize = new PixelSize(cev.width, cev.height);
+
+                        // An event the server generated before it processed our last self-applied resize
+                        // request still carries the size that request has superseded. Applying it would revert
+                        // _realSize and report a bogus resize, which Window feeds back into Width/Height. This has
+                        // to be checked here rather than when the event is read: the event may have been read and
+                        // queued before Resize() ran (e.g. a pre-map move whose notify was already in Xlib's queue).
+                        // Only the size is stale: the request didn't touch the position, and a later notify is not
+                        // guaranteed (a no-op resize produces none), so the position is still applied.
+                        var staleSize = (ulong)cev.serial.ToInt64() < _selfResizeRequestSerial;
+                        var nsize = staleSize ? _realSize : new PixelSize(cev.width, cev.height);
                         var changedSize = _realSize != nsize;
                         var changedPos = _position == null || npos != _position;
                         _realSize = nsize;
@@ -954,6 +982,11 @@ namespace Avalonia.X11
                         _realSize = newSize;
                         Resized?.Invoke(ClientSize, WindowResizeReason.Unspecified);
                     }
+
+                    // The restrictions of a disabled window depend on the window state (see UpdateMotifHints):
+                    // apply them again when the state changes while the window is disabled
+                    if (!IsEnabled && state != WindowState.Minimized)
+                        UpdateMotifHints();
                 }
 
                 _activationTracker?.OnNetWmStateChanged(atoms);
@@ -1111,7 +1144,7 @@ namespace Avalonia.X11
 
         private void DoPaint()
         {
-            Paint?.Invoke(new Rect());
+            Paint?.Invoke(null);
             if (_xSyncCounter != IntPtr.Zero && _xSyncState == XSyncState.WaitPaint)
             {
                 _xSyncState = XSyncState.None;
@@ -1380,6 +1413,7 @@ namespace Avalonia.X11
 
             var pixelSize = ToPixelSize(clientSize);
             UpdateSizeHints(pixelSize);
+            var resizeRequestSerial = (ulong)XNextRequest(_x11.Display).ToInt64();
             XConfigureResizeWindow(_x11.Display, _handle, pixelSize);
             if (_useRenderWindow && !_useCompositorDrivenRenderWindowResize)
                 XConfigureResizeWindow(_x11.Display, _renderHandle, pixelSize);
@@ -1388,6 +1422,7 @@ namespace Avalonia.X11
             if (force || !_wasMappedAtLeastOnce || (_overrideRedirect && needImmediatePopupResize))
             {
                 _realSize = pixelSize;
+                _selfResizeRequestSerial = resizeRequestSerial;
                 Resized?.Invoke(ClientSize, reason);
             }
         }
@@ -1570,8 +1605,8 @@ namespace Avalonia.X11
             var appId = Environment.GetEnvironmentVariable("RESOURCE_NAME") 
                         ?? Process.GetCurrentProcess().ProcessName;
             
-            var encodedAppId = Encoding.ASCII.GetBytes(appId);
-            var encodedWmClass = Encoding.ASCII.GetBytes(wmClass ?? appId);
+            var encodedAppId = Encoding.ASCII.GetBytes(appId + '\0');
+            var encodedWmClass = Encoding.ASCII.GetBytes((wmClass ?? appId) + '\0');
 
             var hint = XAllocClassHint();
             fixed(byte* pAppId = encodedAppId)
@@ -1835,9 +1870,20 @@ namespace Avalonia.X11
                 _ => _x11.Atoms._NET_WM_WINDOW_TYPE_NORMAL
             };
 
+            SetNetWmWindowType(atom);
+        }
+
+        private void SetNetWmWindowType(IntPtr atom)
+        {
             XChangeProperty(_x11.Display, _handle, _x11.Atoms._NET_WM_WINDOW_TYPE, _x11.Atoms.ATOM,
                 32, PropertyMode.Replace, new[] { atom }, 1);
+        }
 
+        public void SetPopupKind(PopupKind kind)
+        {
+            SetNetWmWindowType(kind == PopupKind.ToolTip
+                ? _x11.Atoms._NET_WM_WINDOW_TYPE_TOOLTIP
+                : _x11.Atoms._NET_WM_WINDOW_TYPE_POPUP_MENU);
         }
 
         public void TakeFocus()

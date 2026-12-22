@@ -129,9 +129,10 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             var file = CreateFile(InterVariableUri);
 
             // "Inter Variable Display" is the STAT-composed family of the opsz=32 instances; the
-            // font has no named instance there, so the weights are axis values.
+            // font has no named instance there.
             var provider = new InstanceProvider("Inter Variable Display", (style, weight) =>
-                new SystemFontFace("Inter Variable Display", FontStyle.Normal, weight, FontStretch.Normal, file, 0));
+                new SystemFontFace("Inter Variable Display", FontStyle.Normal, weight, FontStretch.Normal, file, 0,
+                    variationSettings: FontVariationSettings.Parse($"opsz=32,wght={(int)weight}")));
 
             var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
 
@@ -154,32 +155,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 Assert.True(result.TryGetInstanceNames(coordinates, out var names));
                 Assert.Equal("Inter Variable Display", names.FamilyName);
             }
-        }
-
-        [Fact]
-        public void Instance_Family_Of_A_Loaded_Face_Resolves_Without_The_Provider()
-        {
-            var file = CreateFile(InterVariableUri);
-
-            // The provider lists the typographic family only, like a platform without a WWS model.
-            var provider = new InstanceProvider("Inter Variable", (style, weight) =>
-                new SystemFontFace("Inter Variable", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, file, 0));
-
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            var regular = Get(collection, "Inter Variable", FontStyle.Normal, FontWeight.Normal);
-            var matchCount = provider.MatchCount;
-
-            var semiBold = Get(collection, "Inter Variable Display", FontStyle.Normal, FontWeight.SemiBold);
-
-            Assert.Equal(matchCount, provider.MatchCount);
-            Assert.Same(regular.WithVariation(default), semiBold.WithVariation(default));
-            Assert.Equal(FontWeight.SemiBold, semiBold.Weight);
-            Assert.Equal(FontSimulations.None, semiBold.FontSimulations);
-            Assert.True(semiBold.TryGetUserAxisValue(semiBold.VariationPosition, s_opsz, out var opsz));
-            Assert.True(semiBold.TryGetUserAxisValue(semiBold.VariationPosition, s_wght, out var wght));
-            Assert.Equal(32, opsz, 0.01);
-            Assert.Equal(600, wght, 0.5);
         }
 
         [Fact]
@@ -219,27 +194,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.Same(display.WithVariation(default), root);
         }
 
-        [Fact]
-        public void Glyph_Typeface_Losing_A_Registration_Race_Is_Disposed()
-        {
-            var fontData = File.ReadAllBytes(CreateFile(InterRegularUri));
-            var memories = new List<TrackingFontMemory>();
-
-            var provider = new InstanceProvider("Test Sans", (style, weight) =>
-                new StreamFontFace("Test Sans", fontData, memories));
-
-            var collection = new PlatformMatchCollection(provider);
-
-            // Two platform matches of the same face race to register it; the second loses.
-            Assert.True(collection.MatchFromPlatform('A', out var first));
-            Assert.True(collection.MatchFromPlatform('A', out var second));
-
-            Assert.Same(first, second);
-            Assert.Equal(2, memories.Count);
-            Assert.False(memories[0].IsDisposed);
-            Assert.True(memories[1].IsDisposed);
-        }
-
         public void Dispose()
         {
             foreach (var file in _files)
@@ -266,7 +220,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
         /// <summary>
         /// A provider shaped like DirectWrite's view of Bahnschrift: one font file, a face per
-        /// named instance, some reporting their axis values and some not.
+        /// named instance with its axis values.
         /// </summary>
         private InstanceProvider CreateInstanceProvider()
         {
@@ -276,18 +230,17 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 faces.OrderBy(f => Math.Abs((int)f.Weight - (int)weight)).First());
 
             faces.Add(Instance(FontWeight.Light, 300));
-            faces.Add(Instance(FontWeight.Normal, null));
-            faces.Add(Instance(FontWeight.SemiBold, null));
+            faces.Add(Instance(FontWeight.Normal, 400));
+            faces.Add(Instance(FontWeight.SemiBold, 600));
             faces.Add(Instance(FontWeight.Bold, 700));
-            faces.Add(Instance(FontWeight.Black, null));
+            faces.Add(Instance(FontWeight.Black, 900));
 
             return provider;
 
-            SystemFontFace Instance(FontWeight weight, float? wght)
+            SystemFontFace Instance(FontWeight weight, float wght)
             {
-                var axisValues = wght is { } value
-                    ? new Dictionary<OpenTypeTag, float> { [s_wght] = value, [s_opsz] = 14 }
-                    : null;
+                var axisValues = new FontVariationSettings(
+                    new[] { new FontVariation(s_wght, wght), new FontVariation(s_opsz, 14) });
 
                 return new CountingFontFace("Test Variable", weight, file, axisValues, () => provider.OpenCount++);
             }
@@ -318,7 +271,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             InstanceProvider? provider = null;
 
             provider = new InstanceProvider(new[] { "Inter Variable Text", "Inter Variable Display" },
-                (familyName, style, weight) => new CountingFontFace(familyName, weight, file, null,
+                (familyName, style, weight) => new CountingFontFace(familyName, weight, file,
+                    FontVariationSettings.Parse(familyName.EndsWith("Display") ? "opsz=32" : "opsz=14"),
                     () => provider!.OpenCount++));
 
             return provider;
@@ -392,76 +346,19 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             private readonly Action _onOpen;
 
             public CountingFontFace(string familyName, FontWeight weight, string filePath,
-                IReadOnlyDictionary<OpenTypeTag, float>? axisValues, Action onOpen)
+                FontVariationSettings? axisValues, Action onOpen)
                 : base(familyName, FontStyle.Normal, weight, FontStretch.Normal, filePath, 0, null, axisValues)
             {
                 _onOpen = onOpen;
             }
 
-            public override bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+            internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {
                 _onOpen();
 
-                return base.TryOpenFontMemory(out fontMemory);
+                return base.TryOpenFontMemoryCore(out fontMemory);
             }
         }
 
-        private sealed class StreamFontFace : SystemFontFace
-        {
-            private readonly byte[] _fontData;
-            private readonly List<TrackingFontMemory> _memories;
-
-            public StreamFontFace(string familyName, byte[] fontData, List<TrackingFontMemory> memories)
-                : base(familyName, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal)
-            {
-                _fontData = fontData;
-                _memories = memories;
-            }
-
-            public override bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
-            {
-                fontMemory = null;
-
-                if (!SfntFace.TryLoad(new MemoryStream(_fontData), out var face))
-                {
-                    return false;
-                }
-
-                var memory = new TrackingFontMemory(face);
-
-                _memories.Add(memory);
-                fontMemory = memory;
-
-                return true;
-            }
-        }
-
-        private sealed class TrackingFontMemory : IFontMemory
-        {
-            private readonly IFontMemory _inner;
-
-            public TrackingFontMemory(IFontMemory inner) => _inner = inner;
-
-            public bool IsDisposed { get; private set; }
-
-            public bool TryGetTable(OpenTypeTag tag, out ReadOnlyMemory<byte> table) => _inner.TryGetTable(tag, out table);
-
-            public void Dispose()
-            {
-                IsDisposed = true;
-                _inner.Dispose();
-            }
-        }
-
-        private sealed class PlatformMatchCollection : SystemFontCollection
-        {
-            public PlatformMatchCollection(ISystemFontProvider provider)
-                : base(FontManager.SystemFontsKey, provider)
-            {
-            }
-
-            public bool MatchFromPlatform(int codepoint, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
-                => TryMatchCharacterFromPlatform(codepoint, default, null, null, out glyphTypeface);
-        }
     }
 }

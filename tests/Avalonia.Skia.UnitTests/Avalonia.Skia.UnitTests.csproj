@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk" ToolsVersion="15.0">
+<Project Sdk="Microsoft.NET.Sdk" ToolsVersion="15.0">
   <PropertyGroup>
     <TargetFramework>$(AvsCurrentTargetFramework)</TargetFramework>
     <OutputType>Exe</OutputType>
@@ -20,6 +20,8 @@
     <EmbeddedResource Include="..\Avalonia.RenderTests\Assets\AdobeVFPrototype-Subset.otf" LinkBase="Fonts" />
     <None Remove="Fonts\**\*.ttf" />
     <EmbeddedResource Include="Fonts\**\*.ttf" />
+    <!-- A Type 1 font has no table directory, which FreeType loads on Linux only. -->
+    <EmbeddedResource Include="Fonts\**\*.pfa" />
     <!-- The headless platform's default font, reused here to cover fonts without a space glyph. -->
     <EmbeddedResource Include="..\..\src\Headless\Avalonia.Headless\BareMinimum.ttf" LinkBase="Fonts" />
     <Compile Include="..\Avalonia.Base.UnitTests\Media\Fonts\SystemFontProviderContractTests.cs" Link="Media\SystemFontProviderContractTests.cs" />
@@ -33,6 +35,9 @@
     <ProjectReference Include="..\..\src\Fonts\Avalonia.CoreText\Avalonia.CoreText.csproj" />
     <ProjectReference Include="..\..\src\Fonts\Avalonia.DirectWrite\Avalonia.DirectWrite.csproj" />
     <ProjectReference Include="..\..\src\Linux\Avalonia.LinuxFramebuffer\Avalonia.LinuxFramebuffer.csproj" />
+    <ProjectReference Include="..\..\src\Fonts\Avalonia.DirectWrite\Avalonia.DirectWrite.csproj" />
+    <ProjectReference Include="..\..\src\Fonts\Avalonia.Fontconfig\Avalonia.Fontconfig.csproj" />
+    <ProjectReference Include="..\..\src\Fonts\Avalonia.CoreText\Avalonia.CoreText.csproj" />
     <ProjectReference Include="..\Avalonia.UnitTests\Avalonia.UnitTests.csproj" />
   </ItemGroup>
   <ItemGroup>

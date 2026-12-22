@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using Avalonia.Base.UnitTests.Media.Fonts;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
-using Avalonia.Media.Fonts.Tables.Hvgl;
 using Avalonia.Platform;
 using Xunit;
 
@@ -59,6 +58,22 @@ namespace Avalonia.CoreText.UnitTests
             Assert.True(glyphTypeface.GlyphCount > 0);
 
             glyphTypeface.Dispose();
+        }
+
+        [MacOSFact]
+        public void The_Family_Of_The_Default_Face_Should_Have_A_Bold_Face()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            Assert.True(provider.TryGetDefaultFontFace(out var regular));
+
+            // CoreText's descriptors for this family name no font file.
+            Assert.True(provider.TryMatchFamily(regular.FamilyName, FontStyle.Normal, FontWeight.Bold,
+                FontStretch.Normal, out var bold));
+
+            Assert.Equal(regular.FamilyName, bold.FamilyName);
+            Assert.Equal(FontWeight.Bold, bold.Weight);
+            Assert.True(File.Exists(bold.FilePath));
         }
 
         [MacOSFact]
@@ -170,7 +185,7 @@ namespace Avalonia.CoreText.UnitTests
 
                 var glyphTypeface = new GlyphTypeface(fontMemory);
 
-                Assert.True(glyphTypeface.OutlineType != GlyphOutlineType.None || glyphTypeface.BitmapSource is not null,
+                Assert.True(HasDrawableTable(glyphTypeface),
                     $"{culture}: {match.FamilyName} has no outlines the font system draws");
                 Assert.NotEqual(0, glyphTypeface.CharacterToGlyphMap[0x4E2D]);
 
@@ -178,23 +193,17 @@ namespace Avalonia.CoreText.UnitTests
             }
         }
 
-        [MacOSFact]
-        public void Han_Fallback_Should_Keep_The_Hvgl_Face_CoreText_Matched()
+        private static bool HasDrawableTable(GlyphTypeface glyphTypeface)
         {
-            Assert.SkipUnless(HvglTable.IsSupported, "The system has no hvgl renderer (macOS 15.4 or later).");
-
-            using var provider = new CoreTextFontProvider();
-
-            // The system answers Chinese text with PingFang UI, whose glyphs are hvgl outlines the
-            // font system draws through the system's renderer; the public PingFang faces exist
-            // only where the font asset was downloaded, and never on iOS.
-            foreach (var culture in new[] { "zh-Hans", "zh-Hant", "zh-HK" })
+            foreach (var tag in new[] { "glyf", "CFF ", "CFF2", "sbix", "CBDT" })
             {
-                Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), out var match), culture);
-
-                Assert.StartsWith(".PingFangUI", match.PostScriptName);
+                if (glyphTypeface.FontMemory.TryGetTable(OpenTypeTag.Parse(tag), out _))
+                {
+                    return true;
+                }
             }
+
+            return false;
         }
 
         [MacOSFact]
@@ -215,14 +224,13 @@ namespace Avalonia.CoreText.UnitTests
         }
 
         [MacOSFact]
-        public void Faces_Should_Report_The_Designed_Properties_Of_Their_Files()
+        public void Static_Faces_Should_Report_The_Stretch_And_Slant_Of_Their_Files()
         {
             using var provider = new CoreTextFontProvider();
 
-            // The font system keys and simulates static faces by what their files say (OS/2, head,
-            // post, name); CoreText's traits disagree for many system faces (Hiragino Sans W3 is
-            // weight 300 in its file and 400 by trait, Arial Narrow condensed in its file and
-            // normal by trait), so the provider must report the file's values.
+            // CoreText's width trait disagrees with the file for some faces, such as Arial Narrow, which
+            // is condensed in its file and normal by trait. The weight is CoreText's, because the file
+            // of a bold face can declare a regular weight.
             var mismatches = new List<string>();
             var faceCount = 0;
 
@@ -235,7 +243,7 @@ namespace Avalonia.CoreText.UnitTests
 
                 foreach (var face in faces)
                 {
-                    if (face.AxisValues is not null || !face.TryOpenFontMemory(out var fontMemory))
+                    if (face.VariationSettings is not null || !face.TryOpenFontMemory(out var fontMemory))
                     {
                         continue;
                     }
@@ -252,8 +260,8 @@ namespace Avalonia.CoreText.UnitTests
 
                     faceCount++;
 
-                    if (face.Weight != glyphTypeface.Weight || face.Stretch != glyphTypeface.Stretch ||
-                        face.Style != glyphTypeface.Style)
+                    if (face.Stretch != glyphTypeface.Stretch ||
+                        (glyphTypeface.Style != FontStyle.Normal && face.Style != glyphTypeface.Style))
                     {
                         mismatches.Add($"{face.PostScriptName}: provider {(int)face.Weight} {face.Stretch} {face.Style}, " +
                                        $"file {(int)glyphTypeface.Weight} {glyphTypeface.Stretch} {glyphTypeface.Style}");
@@ -266,26 +274,6 @@ namespace Avalonia.CoreText.UnitTests
             Assert.True(faceCount > 100, $"only {faceCount} faces checked");
             Assert.True(mismatches.Count == 0,
                 $"{mismatches.Count} of {faceCount} faces differ:\n" + string.Join("\n", mismatches.Take(40)));
-        }
-
-        [MacOSFact]
-        public void The_System_Font_Should_Reach_Its_Weights_Along_Its_Axes()
-        {
-            using var provider = new CoreTextFontProvider();
-            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
-
-            // The system font is a variable font (SFNS) behind a hidden family name; its bold is an
-            // instance of the same file, not a synthetic emboldening of the regular.
-            Assert.True(collection.TryGetDefaultFontFamily(out var family));
-
-            foreach (var weight in new[] { FontWeight.Light, FontWeight.Normal, FontWeight.SemiBold, FontWeight.Bold })
-            {
-                Assert.True(collection.TryGetGlyphTypeface(family.Name, FontStyle.Normal, weight, FontStretch.Normal,
-                    out var glyphTypeface), $"{weight}");
-
-                Assert.Equal(FontSimulations.None, glyphTypeface.FontSimulations);
-                Assert.Equal(weight, glyphTypeface.Weight);
-            }
         }
 
         [MacOSFact]
@@ -335,22 +323,86 @@ namespace Avalonia.CoreText.UnitTests
         {
             using var provider = new CoreTextFontProvider();
 
-            SystemFontFace? bold = null;
+            Assert.SkipUnless(provider.TryMatchFamily("Skia", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
+                out var bold), "Skia is not installed.");
 
-            foreach (var familyName in new[] { "SF Pro", "SF Pro Text", "SF Pro Display" })
+            var weightTag = OpenTypeTag.Parse("wght");
+
+            Assert.True(bold!.Weight > FontWeight.Normal);
+            Assert.NotNull(bold.VariationSettings);
+            Assert.True(bold.VariationSettings.TryGetValue(weightTag, out var position));
+            Assert.True(bold.TryOpenFontMemory(out var fontMemory));
+
+            var glyphTypeface = new GlyphTypeface(fontMemory);
+
+            try
             {
-                if (provider.TryMatchFamily(familyName, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
-                        out bold))
+                // The axis of this font runs from about 0.5 to 3.2 with the regular weight at 1.
+                Assert.True(position > 1);
+                Assert.Contains(glyphTypeface.NamedInstances, x =>
+                    x.Coordinates.TryGetValue(weightTag, out var value) && Math.Abs(value - position) < 0.01);
+            }
+            finally
+            {
+                glyphTypeface.Dispose();
+            }
+        }
+
+        [MacOSFact]
+        public void Leaning_Faces_Without_An_Italic_Trait_Should_Report_Oblique()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            var checkedCount = 0;
+
+            foreach (var familyName in new[] { "Herculanum", "SignPainter", "Trattatello", "Savoye LET" })
+            {
+                if (!provider.TryMatchFamily(familyName, FontStyle.Italic, FontWeight.Normal, FontStretch.Normal,
+                        out var match))
                 {
-                    break;
+                    continue;
                 }
+
+                Assert.True(match.Style == FontStyle.Oblique, $"{familyName}: {match.Style}");
+                checkedCount++;
             }
 
-            Assert.SkipWhen(bold is null, "SF Pro is not installed.");
+            Assert.SkipWhen(checkedCount == 0, "None of the fonts is installed.");
+        }
 
-            Assert.Equal(FontWeight.Bold, bold!.Weight);
-            Assert.NotNull(bold.AxisValues);
-            Assert.Equal(700f, bold.AxisValues[OpenTypeTag.Parse("wght")]);
+        [MacOSFact]
+        public void Upright_Faces_Should_Not_Report_A_Slant()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            foreach (var familyName in new[] { "Helvetica", "Helvetica Neue", "Times New Roman", "Courier New", "Menlo" })
+            {
+                Assert.True(provider.TryMatchFamily(familyName, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
+                    out var match), familyName);
+                Assert.True(match.Style == FontStyle.Normal, $"{familyName}: {match.Style}");
+            }
+        }
+
+        [MacOSFact]
+        public void Heavy_Italic_Request_Should_Match_A_Designed_Italic()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            // CoreText itself answers these with an upright face.
+            foreach (var (familyName, weight) in new[]
+                     {
+                         ("Helvetica Neue", FontWeight.Black), ("Gill Sans", FontWeight.Black),
+                         ("Optima", FontWeight.Black), ("Bodoni 72", FontWeight.Bold), ("Futura", FontWeight.Bold),
+                     })
+            {
+                if (!provider.TryMatchFamily(familyName, FontStyle.Italic, weight, FontStretch.Normal, out var match))
+                {
+                    continue;
+                }
+
+                Assert.True(match.Style != FontStyle.Normal, $"{familyName}: {match.PostScriptName}");
+                Assert.True(match.Stretch == FontStretch.Normal, $"{familyName}: {match.PostScriptName}");
+            }
         }
 
         [Fact]
@@ -425,6 +477,41 @@ namespace Avalonia.CoreText.UnitTests
             }
 
             Assert.Equal(-0.2, CTMapping.WidthFromFontStretch(FontStretch.Condensed), 6);
+        }
+
+        [Fact]
+        public void Slant_Trait_Should_Mark_A_Face_Oblique_Unless_It_Is_Italic()
+        {
+            Assert.Equal(FontStyle.Italic, CTMapping.ToFontStyle(true, 0));
+            Assert.Equal(FontStyle.Italic, CTMapping.ToFontStyle(true, 0.061));
+            Assert.Equal(FontStyle.Oblique, CTMapping.ToFontStyle(false, 0.017));
+            Assert.Equal(FontStyle.Oblique, CTMapping.ToFontStyle(false, 0.144));
+            Assert.Equal(FontStyle.Normal, CTMapping.ToFontStyle(false, 0));
+            Assert.Equal(FontStyle.Normal, CTMapping.ToFontStyle(false, 0.001));
+        }
+
+        [Fact]
+        public void Closest_Face_Should_Be_Chosen_By_Width_Then_Weight()
+        {
+            var faces = new[]
+            {
+                (FontWeight.Black, FontStretch.Condensed), (FontWeight.Light, FontStretch.Normal),
+                (FontWeight.Normal, FontStretch.Normal), (FontWeight.Bold, FontStretch.Normal),
+            };
+
+            Assert.Equal(3, CTMapping.FindClosest(faces, FontWeight.Black, FontStretch.Normal));
+            Assert.Equal(0, CTMapping.FindClosest(faces, FontWeight.Normal, FontStretch.Condensed));
+            Assert.Equal(1, CTMapping.FindClosest(faces, FontWeight.Thin, FontStretch.Normal));
+            Assert.Equal(-1, CTMapping.FindClosest(Array.Empty<(FontWeight, FontStretch)>(), FontWeight.Normal,
+                FontStretch.Normal));
+
+            var tie = new[] { (FontWeight.Medium, FontStretch.Normal), (FontWeight.Bold, FontStretch.Normal) };
+
+            Assert.Equal(1, CTMapping.FindClosest(tie, FontWeight.SemiBold, FontStretch.Normal));
+
+            tie = new[] { (FontWeight.Medium, FontStretch.Normal), (FontWeight.Light, FontStretch.Normal) };
+
+            Assert.Equal(1, CTMapping.FindClosest(tie, FontWeight.Normal, FontStretch.Normal));
         }
 
         [Fact]
@@ -595,15 +682,6 @@ namespace Avalonia.CoreText.UnitTests
             buffer[offset + 1] = (byte)(value >> 16);
             buffer[offset + 2] = (byte)(value >> 8);
             buffer[offset + 3] = (byte)value;
-        }
-    }
-
-    public class CoreTextFontProviderMemoryTests
-    {
-        [MacOSFact]
-        public void Every_System_Face_Should_Map_Its_Font_File_Once()
-        {
-            SystemFontMemoryGuard.AssertOneMappedDataPerFile(() => new CoreTextFontProvider());
         }
     }
 

@@ -11,6 +11,9 @@ namespace Avalonia.Media.TextFormatting
     /// </summary>
     public class TextCharacters : TextRun
     {
+        private const char Tab = '\t';
+        private const char Space = ' ';
+
         // NUL characters render nothing but must keep their position in the run. WORD JOINER (U+2060)
         // is a zero-width, default-ignorable, non-breaking filler; unlike ZERO WIDTH SPACE (U+200B)
         // it introduces no line-break opportunity, matching NUL's lack of break semantics.
@@ -184,6 +187,7 @@ namespace Avalonia.Media.TextFormatting
                 GlyphTypeface? fallbackGlyphTypeface = null;
                 var fallbackScript = Script.Unknown;
                 var fallbackResolved = false;
+                var fallbackUsesSymbolAlias = false;
 
                 // A primary that cannot shape this tier's script is not a valid "return target" for
                 // text: handing clusters back to it would block a shaping-capable fallback that merely
@@ -197,12 +201,12 @@ namespace Avalonia.Media.TextFormatting
 
                     if (defaultCanShape &&
                         TryGetShapeableLength(textSpan, defaultGlyphTypeface, null, defaultCanShapeScript: false,
-                            requireFullCluster, out count))
+                            requireFullCluster, allowSymbolAlias: true, out count, out var script))
                     {
                         // Primary font: the properties already carry this typeface, so reuse them
                         // directly. This avoids a needless copy and preserves a custom
                         // TextRunProperties subclass that WithTypeface would otherwise flatten.
-                        return new UnshapedTextRun(text.Slice(0, count), defaultProperties, biDiLevel);
+                        return new UnshapedTextRun(text.Slice(0, count), defaultProperties, biDiLevel, script);
                     }
 
                     if (allowPreviousTypeface && !previousResolved)
@@ -221,13 +225,14 @@ namespace Avalonia.Media.TextFormatting
                     if (previousGlyphTypeface is not null &&
                         (!requireShapingCapability || previousGlyphTypeface.CanShapeScript(firstScript)) &&
                         TryGetShapeableLength(textSpan, previousGlyphTypeface, defaultGlyphTypeface, defaultCanShape,
-                            requireFullCluster, out count))
+                            requireFullCluster, allowSymbolAlias: false, out count, out script))
                     {
                         runFallback = new FallbackTypefaceReuse(previousTypeface, previousGlyphTypeface,
                             reuse.Script, defaultProperties.CultureInfo, reuse.EmojiPresentation);
 
                         return new UnshapedTextRun(text.Slice(0, count),
-                            defaultProperties.WithTypeface(previousTypeface), biDiLevel);
+                            defaultProperties.WithTypeface(previousTypeface, previousGlyphTypeface), biDiLevel,
+                            script);
                     }
 
                     // Resolve the fallback once, after the primary/previous probes fail. It is keyed on
@@ -246,7 +251,7 @@ namespace Avalonia.Media.TextFormatting
 
                         if (fontManager.TryMatchCharacter(codepoint, defaultTypeface.Style, defaultTypeface.Weight,
                                 defaultTypeface.Stretch, defaultTypeface.FontFamily, defaultProperties.CultureInfo,
-                                shapingConstraint, fallbackEmoji, out fallbackTypeface))
+                                shapingConstraint, fallbackEmoji, out fallbackTypeface, out fallbackGlyphTypeface))
                         {
                             // Variations follow the text, not the font: the matched fallback
                             // family renders at the same axis values the primary typeface
@@ -255,9 +260,12 @@ namespace Avalonia.Media.TextFormatting
                             {
                                 fallbackTypeface = new Typeface(fallbackTypeface.FontFamily, fallbackTypeface.Style,
                                     fallbackTypeface.Weight, fallbackTypeface.Stretch, fallbackVariations);
+
+                                fallbackGlyphTypeface = fallbackGlyphTypeface?.WithVariationOverrides(fallbackVariations);
                             }
 
-                            if (!fontManager.TryGetGlyphTypeface(fallbackTypeface, out fallbackGlyphTypeface))
+                            if (fallbackGlyphTypeface is null &&
+                                !fontManager.TryGetGlyphTypeface(fallbackTypeface, out fallbackGlyphTypeface))
                             {
                                 // The platform matched a fallback family but its glyph typeface could not
                                 // be loaded; the cluster degrades to .notdef. Surface it for diagnosis.
@@ -265,18 +273,26 @@ namespace Avalonia.Media.TextFormatting
                                     "Matched fallback typeface {FamilyName} for codepoint U+{Codepoint} but could not load its glyph typeface.",
                                     fallbackTypeface.FontFamily.Name, ((uint)codepoint).ToString("X4"));
                             }
+                            else
+                            {
+                                // The font manager only matches a symbol font for a letter when the font
+                                // family names it. One matched for its own private-use codes must give the
+                                // run back at the first letter.
+                                fallbackUsesSymbolAlias =
+                                    fallbackGlyphTypeface.CharacterToGlyphMap.IsSymbolAlias(codepoint);
+                            }
                         }
                     }
 
                     if (fallbackGlyphTypeface is not null &&
                         TryGetShapeableLength(textSpan, fallbackGlyphTypeface, defaultGlyphTypeface, defaultCanShape,
-                            requireFullCluster, out count))
+                            requireFullCluster, fallbackUsesSymbolAlias, out count, out script))
                     {
                         runFallback = new FallbackTypefaceReuse(fallbackTypeface, fallbackGlyphTypeface,
                             fallbackScript, defaultProperties.CultureInfo, fallbackEmoji);
 
                         return new UnshapedTextRun(text.Slice(0, count),
-                            defaultProperties.WithTypeface(fallbackTypeface), biDiLevel);
+                            defaultProperties.WithTypeface(fallbackTypeface, fallbackGlyphTypeface), biDiLevel, script);
                     }
                 }
             }
@@ -359,7 +375,15 @@ namespace Avalonia.Media.TextFormatting
         /// for every scalar it contains (base plus combining marks); when <c>false</c>, only the base
         /// scalar is tested.
         /// </param>
+        /// <param name="allowSymbolAlias">
+        /// Whether a symbol font may draw letters with its pictographs. Only true when the text asks for
+        /// <paramref name="glyphTypeface"/>; the default typeface is always asked for.
+        /// </param>
         /// <param name="length">The shapeable length.</param>
+        /// <param name="script">
+        /// The script of the shapeable text: its first script other than Common or Inherited, or Common
+        /// when it has none.
+        /// </param>
         /// <returns></returns>
         internal static bool TryGetShapeableLength(
             ReadOnlySpan<char> text,
@@ -367,10 +391,12 @@ namespace Avalonia.Media.TextFormatting
             GlyphTypeface? defaultGlyphTypeface,
             bool defaultCanShapeScript,
             bool requireFullCluster,
-            out int length)
+            bool allowSymbolAlias,
+            out int length,
+            out Script script)
         {
             length = 0;
-            var script = Script.Unknown;
+            script = Script.Unknown;
 
             if (text.IsEmpty)
             {
@@ -400,16 +426,19 @@ namespace Avalonia.Media.TextFormatting
                 // signs) keep their cluster with the probed font.
                 if (defaultGlyphTypeface != null
                     && (defaultCanShapeScript || currentCodepoint.GeneralCategory == GeneralCategory.SpaceSeparator)
-                    && ClusterIsCovered(clusterText, currentCodepoint, defaultGlyphTypeface, requireFullCluster))
+                    && ClusterIsCovered(clusterText, currentCodepoint, defaultGlyphTypeface, requireFullCluster, allowSymbolAlias: true))
                 {
                     break;
                 }
 
                 //Stop at the first cluster this typeface can't render. A cluster that only holds a
                 //default ignorable (a stray variation selector, say) renders nothing whichever font
-                //it lands on, so it never ends the run.
-                if (NeedsGlyph(currentCodepoint) &&
-                    !ClusterIsCovered(clusterText, currentCodepoint, glyphTypeface, requireFullCluster))
+                //it lands on, so it never ends the run. A tab is drawn with the space glyph, so it ends
+                //the run of a typeface that has none.
+                if (currentCodepoint.Value == Tab
+                    ? !glyphTypeface.CharacterToGlyphMap.ContainsGlyph(Space, allowSymbolAlias)
+                    : NeedsGlyph(currentCodepoint) &&
+                      !ClusterIsCovered(clusterText, currentCodepoint, glyphTypeface, requireFullCluster, allowSymbolAlias))
                 {
                     break;
                 }
@@ -431,6 +460,11 @@ namespace Avalonia.Media.TextFormatting
                 }
 
                 length += currentGrapheme.Length;
+            }
+
+            if (script is Script.Inherited)
+            {
+                script = Script.Common;
             }
 
             return length > 0;
@@ -457,13 +491,18 @@ namespace Avalonia.Media.TextFormatting
         /// covered by a font that has the marks too.
         /// </summary>
         private static bool ClusterIsCovered(ReadOnlySpan<char> clusterText, Codepoint firstCodepoint,
-            GlyphTypeface glyphTypeface, bool requireFullCluster)
+            GlyphTypeface glyphTypeface, bool requireFullCluster, bool allowSymbolAlias)
         {
+            if (firstCodepoint.Value == Tab && !glyphTypeface.CharacterToGlyphMap.ContainsGlyph(Space, allowSymbolAlias))
+            {
+                return false;
+            }
+
             var baseLength = firstCodepoint.Value > 0xFFFF ? 2 : 1;
 
             if (!requireFullCluster || clusterText.Length <= baseLength)
             {
-                return glyphTypeface.CharacterToGlyphMap.TryGetGlyph(firstCodepoint, out _);
+                return glyphTypeface.CharacterToGlyphMap.ContainsGlyph(firstCodepoint, allowSymbolAlias);
             }
 
             var codepoints = new CodepointEnumerator(clusterText);
@@ -475,7 +514,7 @@ namespace Avalonia.Media.TextFormatting
                     continue;
                 }
 
-                if (!glyphTypeface.CharacterToGlyphMap.TryGetGlyph(codepoint, out _))
+                if (!glyphTypeface.CharacterToGlyphMap.ContainsGlyph(codepoint, allowSymbolAlias))
                 {
                     return false;
                 }
@@ -489,8 +528,9 @@ namespace Avalonia.Media.TextFormatting
         /// <paramref name="defaultGlyphTypeface"/> cannot render - the base for an unsupported script,
         /// or a combining mark for an otherwise-supported cluster. Keying the fallback search on this
         /// lets it find a font for the mark, not just the base. Falls back to the cluster's first
-        /// scalar when every scalar is already covered. <paramref name="emojiPresentation"/> is the
-        /// presentation the whole cluster asks for, whichever of its scalars is returned.
+        /// scalar when every scalar is already covered. A tab asks for the space it is drawn with.
+        /// <paramref name="emojiPresentation"/> is the presentation the whole cluster asks for,
+        /// whichever of its scalars is returned.
         /// </summary>
         private static Codepoint GetFallbackCodepoint(ReadOnlySpan<char> text, GlyphTypeface defaultGlyphTypeface,
             out bool emojiPresentation)
@@ -523,7 +563,7 @@ namespace Avalonia.Media.TextFormatting
                 }
             }
 
-            return grapheme.FirstCodepoint;
+            return grapheme.FirstCodepoint.Value == Tab ? new Codepoint(Space) : grapheme.FirstCodepoint;
         }
     }
 }

@@ -635,7 +635,16 @@ namespace Avalonia.Controls.Primitives
                 var newIndex = GetIndexFromTextSearch(_textSearchTerm);
                 if (newIndex >= 0)
                 {
+                    // Selecting an unrealized item scrolls it into view and may recycle
+                    // the focused container, clearing IsKeyboardFocusWithin.
+                    var hadFocus = IsKeyboardFocusWithin;
                     SelectedIndex = newIndex;
+
+                    if (hadFocus)
+                    {
+                        ScrollIntoView(newIndex);
+                        ContainerFromIndex(newIndex)?.Focus();
+                    }
                 }
 
                 StartTextSearchTimer();
@@ -1452,7 +1461,9 @@ namespace Avalonia.Controls.Primitives
 
             UpdateContainerSelection();
 
-            if (SelectedIndex != -1)
+            // During initialization SelectedIndex returns the pending index, which isn't selected in the model yet:
+            // it is applied, and SelectionChanged raised for it, when the update ends.
+            if (model.SelectedIndex != -1)
             {
                 RaiseEvent(new SelectionChangedEventArgs(
                     SelectionChangedEvent,

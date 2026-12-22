@@ -25,6 +25,7 @@ public abstract class UntypedBindingExpressionBase : BindingExpressionBase,
     private BindingError? _error;
     private ImmediateValueFrame? _frame;
     private bool _isDefaultValueInitialized;
+    private bool _isPublishingValue;
     private bool _isRunning;
     private bool _produceValue;
     private IBindingExpressionSink? _sink;
@@ -70,6 +71,12 @@ public abstract class UntypedBindingExpressionBase : BindingExpressionBase,
     /// the expression should be converted to.
     /// </summary>
     public Type TargetType { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the binding expression is currently publishing a value to
+    /// its target.
+    /// </summary>
+    private protected bool IsPublishingValue => _isPublishingValue;
 
     /// <summary>
     /// Terminates the binding.
@@ -397,17 +404,29 @@ public abstract class UntypedBindingExpressionBase : BindingExpressionBase,
             return;
 
         if (Dispatcher.UIThread.CheckAccess())
-        {
-            _sink.OnChanged(this, hasValueChanged, hasErrorChanged);
-        }
+            NotifySink(_sink, hasValueChanged, hasErrorChanged);
         else
+            PostNotifySink(_sink, hasValueChanged, hasErrorChanged);
+    }
+
+    // A separate method, so the closure is allocated only when posting, not on every call.
+    private void PostNotifySink(IBindingExpressionSink sink, bool hasValueChanged, bool hasErrorChanged)
+    {
+        Dispatcher.UIThread.Post(() => NotifySink(sink, hasValueChanged, hasErrorChanged));
+    }
+
+    private void NotifySink(IBindingExpressionSink sink, bool hasValueChanged, bool hasErrorChanged)
+    {
+        var wasPublishingValue = _isPublishingValue;
+        _isPublishingValue = hasValueChanged;
+
+        try
         {
-            // To avoid allocating closure in the outer scope we need to capture variables
-            // locally. This allows us to skip most of the allocations when on UI thread.
-            var sink = _sink;
-            var vc = hasValueChanged;
-            var ec = hasErrorChanged;
-            Dispatcher.UIThread.Post(() => sink.OnChanged(this, vc, ec));
+            sink.OnChanged(this, hasValueChanged, hasErrorChanged);
+        }
+        finally
+        {
+            _isPublishingValue = wasPublishingValue;
         }
     }
 

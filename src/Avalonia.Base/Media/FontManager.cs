@@ -344,17 +344,21 @@ namespace Avalonia.Media
         internal bool TryMatchCharacter(int codepoint, FontStyle fontStyle, FontWeight fontWeight,
             FontStretch fontStretch, FontFamily? fontFamily, CultureInfo? culture, Script shapingScript, out Typeface typeface)
             => TryMatchCharacter(codepoint, fontStyle, fontWeight, fontStretch, fontFamily, culture, shapingScript,
-                FontFallbackScriptHints.HasEmojiPresentation(new Codepoint((uint)codepoint)), out typeface);
+                FontFallbackScriptHints.HasEmojiPresentation(new Codepoint((uint)codepoint)), out typeface, out _);
 
         /// <summary>
         /// Character-to-typeface match for a codepoint requested in emoji or text presentation, which
         /// the text formatter decides from the codepoint's grapheme cluster (variation selectors,
-        /// keycaps). The other overloads use the codepoint's default presentation.
+        /// keycaps). The other overloads use the codepoint's default presentation. Also returns the
+        /// matched face, without variations, or <see langword="null"/> if it has to be looked up from
+        /// <paramref name="typeface"/>.
         /// </summary>
         internal bool TryMatchCharacter(int codepoint, FontStyle fontStyle, FontWeight fontWeight,
             FontStretch fontStretch, FontFamily? fontFamily, CultureInfo? culture, Script shapingScript,
-            bool emojiPresentation, out Typeface typeface)
+            bool emojiPresentation, out Typeface typeface, out GlyphTypeface? matchedGlyphTypeface)
         {
+            matchedGlyphTypeface = null;
+
             EnsureOptions();
 
             if (_fontFallbacks != null)
@@ -366,7 +370,7 @@ namespace Avalonia.Media
                         typeface = new Typeface(fallback.FontFamily, fontStyle, fontWeight, fontStretch);
 
                         if (TryGetGlyphTypeface(typeface, out var glyphTypeface) &&
-                            glyphTypeface.CharacterToGlyphMap.TryGetGlyph(codepoint, out _) &&
+                            glyphTypeface.CharacterToGlyphMap.ContainsGlyph(codepoint, allowSymbolAlias: false) &&
                             (shapingScript == Script.Unknown || glyphTypeface.CanShapeScript(shapingScript)))
                         {
                             return true;
@@ -394,7 +398,7 @@ namespace Avalonia.Media
                         if (TryGetFontCollection(source, out var fontCollection) &&
                             // With composite fonts we need to first check if the font collection contains the family if not we skip it
                             fontCollection.TryGetGlyphTypeface(familyName, fontStyle, fontWeight, fontStretch, out _) &&
-                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, familyName, culture, shapingScript, emojiPresentation, out typeface))
+                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, familyName, culture, shapingScript, emojiPresentation, out typeface, out matchedGlyphTypeface))
                         {
                             if (typeface.FontFamily.Name == DefaultFontFamily.Name && i + 1 < compositeKey.Keys.Count)
                             {
@@ -411,7 +415,7 @@ namespace Avalonia.Media
                 if (fontUri.IsFontCollection())
                 {
                     if (TryGetFontCollection(fontUri, out var fontCollection) &&
-                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, fontFamily.Name, culture, shapingScript, emojiPresentation, out typeface))
+                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, fontFamily.Name, culture, shapingScript, emojiPresentation, out typeface, out matchedGlyphTypeface))
                     {
                         return true;
                     }
@@ -420,7 +424,7 @@ namespace Avalonia.Media
 
             //Try to find a match with the system font collection
             return TryMatchCharacterInCollection(SystemFonts, codepoint, fontStyle, fontWeight, fontStretch,
-                fontFamily?.Name, culture, shapingScript, emojiPresentation, out typeface);
+                fontFamily?.Name, culture, shapingScript, emojiPresentation, out typeface, out matchedGlyphTypeface);
         }
 
         // Routes through the shaping- and presentation-aware overload when the collection is a
@@ -428,13 +432,16 @@ namespace Avalonia.Media
         // unconstrained match.
         private static bool TryMatchCharacterInCollection(IFontCollection fontCollection, int codepoint,
             FontStyle fontStyle, FontWeight fontWeight, FontStretch fontStretch, string? familyName,
-            CultureInfo? culture, Script shapingScript, bool emojiPresentation, out Typeface typeface)
+            CultureInfo? culture, Script shapingScript, bool emojiPresentation, out Typeface typeface,
+            out GlyphTypeface? glyphTypeface)
         {
             if (fontCollection is FontCollectionBase fontCollectionBase)
             {
                 return fontCollectionBase.TryMatchCharacter(codepoint, fontStyle, fontWeight, fontStretch,
-                    familyName, culture, shapingScript, emojiPresentation, out typeface);
+                    familyName, culture, shapingScript, emojiPresentation, out typeface, out glyphTypeface);
             }
+
+            glyphTypeface = null;
 
             return fontCollection.TryMatchCharacter(codepoint, fontStyle, fontWeight, fontStretch, familyName,
                 culture, out typeface);

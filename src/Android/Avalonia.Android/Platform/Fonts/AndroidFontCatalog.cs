@@ -792,7 +792,8 @@ namespace Avalonia.Android.Platform.Fonts
                     : TryGetFaceInfo(entry.Key, out var instanceInfo) ? instanceInfo.Stretch : FontStretch.Normal;
 
                 face = new SystemFontFace(familyName, entry.IsItalic ? FontStyle.Italic : FontStyle.Normal,
-                    (FontWeight)entry.Weight, stretch, entry.Key.Path, entry.Key.Index, axisValues: axisValues);
+                    (FontWeight)entry.Weight, stretch, entry.Key.Path, entry.Key.Index,
+                    variationSettings: new FontVariationSettings(System.Linq.Enumerable.Select(axisValues, x => new FontVariation(x.Key, x.Value))));
 
                 return true;
             }

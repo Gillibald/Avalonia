@@ -474,7 +474,7 @@ namespace Avalonia.Media.Fonts
                 ToFontStretch(font.Stretch),
                 filePath,
                 (int)face.Index,
-                axisValues: GetAxisValues(face));
+                variationSettings: GetAxisValues(face));
         }
 
         /// <summary>
@@ -483,7 +483,7 @@ namespace Avalonia.Media.Fonts
         /// <see langword="null"/> for static fonts and before Windows 10 1803, where the font
         /// system derives the instance from the font's tables instead.
         /// </summary>
-        private static Dictionary<OpenTypeTag, float>? GetAxisValues(IDWriteFontFace face)
+        private static FontVariationSettings? GetAxisValues(IDWriteFontFace face)
         {
             IDWriteFontFace5 face5;
 
@@ -517,15 +517,15 @@ namespace Avalonia.Media.Fonts
                     return null;
                 }
 
-                var result = new Dictionary<OpenTypeTag, float>((int)count);
+                var result = new FontVariation[(int)count];
 
                 for (var i = 0; i < count; i++)
                 {
                     // DirectWrite packs the tag's first character into the low byte.
-                    result[new OpenTypeTag(BinaryPrimitives.ReverseEndianness(values[i].AxisTag))] = values[i].Value;
+                    result[i] = new FontVariation(new OpenTypeTag(BinaryPrimitives.ReverseEndianness(values[i].AxisTag)), values[i].Value);
                 }
 
-                return result;
+                return new FontVariationSettings(result);
             }
         }
 

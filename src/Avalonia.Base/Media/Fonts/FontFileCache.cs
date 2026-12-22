@@ -26,23 +26,18 @@ namespace Avalonia.Media.Fonts
     /// </remarks>
     internal sealed class FontFileCache
     {
-        // Default volumes on Windows and macOS are case-insensitive: differently cased paths name
-        // one file there and must share one entry.
-        private static readonly StringComparer s_pathComparer =
-            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()
-                ? StringComparer.OrdinalIgnoreCase
-                : StringComparer.Ordinal;
+        // Lets a font load while another program has it open for writing.
+        internal const FileShare FileShareMode = FileShare.ReadWrite | FileShare.Delete;
 
-        private readonly ConcurrentDictionary<string, SharedFontData> _pathEntries = new(s_pathComparer);
+        private const int MaxLinkCount = 40;
+
+        // Case-sensitive volumes and directories exist on every platform, so paths that differ in case
+        // may name different fonts. If they name the same one, it is only loaded twice.
+        private readonly ConcurrentDictionary<string, SharedFontData> _pathEntries = new(StringComparer.Ordinal);
 
         private readonly ConcurrentDictionary<FontContentKey, SharedFontData> _contentEntries = new();
 
-        // Resolving symbolic links costs a file system call per lookup; distinct raw paths are few
-        // (one per installed font file at most), so the resolved form is remembered.
-        private readonly ConcurrentDictionary<string, string> _canonicalPaths = new(s_pathComparer);
-
-        /// <summary>The cache of the current application, or <c>null</c> when it has no font manager.</summary>
-        public static FontFileCache? TryGetCurrent() => AvaloniaLocator.Current.GetService<FontManager>()?.FileCache;
+        private static FontFileCache? Current => AvaloniaLocator.Current.GetService<FontManager>()?.FileCache;
 
         /// <summary>
         /// Opens the data of the font file at the specified path, memory-mapped where the platform
@@ -54,34 +49,16 @@ namespace Avalonia.Media.Fonts
         /// <returns><see langword="true"/> if the file could be opened; otherwise, <see langword="false"/>.</returns>
         public static bool TryOpen(string path, [NotNullWhen(true)] out SharedFontData? data)
         {
-            if (TryGetCurrent() is { } cache)
+            if (string.IsNullOrEmpty(path))
             {
-                return cache.TryOpenShared(path, out data);
-            }
+                data = null;
 
-            data = null;
-
-            if (string.IsNullOrEmpty(path) || OpenFile(path) is not { } opened)
-            {
                 return false;
             }
 
-            data = new SharedFontData(opened.Owner, opened.Memory);
-
-            return true;
-        }
-
-        /// <summary>Opens the data of the font file at <paramref name="path"/> through this cache.</summary>
-        private bool TryOpenShared(string path, [NotNullWhen(true)] out SharedFontData? data)
-        {
-            data = null;
-
-            if (string.IsNullOrEmpty(path) || !TryGetCanonicalPath(path, out var canonicalPath))
-            {
-                return false;
-            }
-
-            return TryGetOrCreate(_pathEntries, canonicalPath, static path => OpenFile(path), out data);
+            return Current is { } cache
+                ? TryGetOrCreate(cache._pathEntries, GetCanonicalPath(path), static path => OpenFile(path), out data)
+                : TryCreatePrivate(OpenFile(path), out data);
         }
 
         /// <summary>
@@ -99,21 +76,17 @@ namespace Avalonia.Media.Fonts
             Func<(IDisposable Owner, ReadOnlyMemory<byte> Memory)?> factory,
             [NotNullWhen(true)] out SharedFontData? data)
         {
-            if (TryGetCurrent() is { } cache)
-            {
-                return TryGetOrCreate(cache._contentEntries, key, _ => factory(), out data);
-            }
+            return Current is { } cache
+                ? TryGetOrCreate(cache._contentEntries, key, _ => factory(), out data)
+                : TryCreatePrivate(factory(), out data);
+        }
 
-            if (factory() is not { } created)
-            {
-                data = null;
+        private static bool TryCreatePrivate((IDisposable Owner, ReadOnlyMemory<byte> Memory)? created,
+            [NotNullWhen(true)] out SharedFontData? data)
+        {
+            data = created is { } value ? new SharedFontData(value.Owner, value.Memory) : null;
 
-                return false;
-            }
-
-            data = new SharedFontData(created.Owner, created.Memory);
-
-            return true;
+            return data is not null;
         }
 
         /// <summary>
@@ -124,7 +97,7 @@ namespace Avalonia.Media.Fonts
         {
             var entries = new List<FontFileCacheEntry>();
 
-            if (TryGetCurrent() is not { } cache)
+            if (Current is not { } cache)
             {
                 return entries;
             }
@@ -225,7 +198,7 @@ namespace Avalonia.Media.Fonts
             // No memory-mapped files on this platform (browser): read the file once instead.
             try
             {
-                using var stream = File.OpenRead(path);
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShareMode);
 
                 var memory = UnmanagedFontMemory.LoadFromStream(stream);
 
@@ -237,39 +210,69 @@ namespace Avalonia.Media.Fonts
             }
         }
 
-        private bool TryGetCanonicalPath(string path, [NotNullWhen(true)] out string? canonicalPath)
+        /// <summary>
+        /// Resolves the links in every part of the path, so a file reached through a linked directory
+        /// has one key (Linux distributions link fontconfig's directories into package locations).
+        /// Links can change at any time, so the result is not kept.
+        /// </summary>
+        private static string GetCanonicalPath(string path)
         {
-            if (_canonicalPaths.TryGetValue(path, out canonicalPath))
-            {
-                return true;
-            }
-
             try
             {
-                canonicalPath = Path.GetFullPath(path);
+                path = Path.GetFullPath(path);
 
-                // Font directories commonly link files from elsewhere (Linux distributions link
-                // fontconfig's directories into package locations).
-                if (File.ResolveLinkTarget(canonicalPath, returnFinalTarget: true) is { } target)
+                var position = Path.GetPathRoot(path)!.Length;
+                var linkCount = 0;
+
+                while (position < path.Length)
                 {
-                    canonicalPath = target.FullName;
+                    var end = path.IndexOf(Path.DirectorySeparatorChar, position);
+
+                    if (end < 0)
+                    {
+                        end = path.Length;
+                    }
+
+                    if (GetLinkTarget(path.Substring(0, end), end < path.Length) is not { } target)
+                    {
+                        position = end + 1;
+
+                        continue;
+                    }
+
+                    if (++linkCount > MaxLinkCount)
+                    {
+                        break;
+                    }
+
+                    // The target can lie under further links.
+                    path = Path.GetFullPath(target + path.Substring(end));
+                    position = Path.GetPathRoot(path)!.Length;
                 }
             }
             catch (Exception)
             {
-                canonicalPath = null;
-
-                return false;
+                // The path still names the file; opening it decides whether it can be used.
             }
 
-            if (File.Exists(canonicalPath))
+            return path;
+        }
+
+        private static string? GetLinkTarget(string path, bool isDirectory)
+        {
+            try
             {
-                // Only existing files are remembered, so a path that does not exist yet resolves
-                // again once it does.
-                _canonicalPaths.TryAdd(path, canonicalPath);
-            }
+                var target = isDirectory
+                    ? Directory.ResolveLinkTarget(path, returnFinalTarget: false)
+                    : File.ResolveLinkTarget(path, returnFinalTarget: false);
 
-            return true;
+                return target?.FullName;
+            }
+            catch (Exception)
+            {
+                // Attributes can be unreadable for a file that itself can be read.
+                return null;
+            }
         }
     }
 

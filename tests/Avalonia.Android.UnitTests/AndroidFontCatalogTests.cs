@@ -201,21 +201,21 @@ namespace Avalonia.Android.UnitTests
             Assert.Equal("Inter-Regular.ttf#0", Describe(bold));
             Assert.Equal(FontWeight.Bold, bold.Weight);
             Assert.Equal(FontStyle.Normal, bold.Style);
-            Assert.Equal(700f, bold.AxisValues![OpenTypeTag.Parse("wght")]);
-            Assert.Equal(0f, bold.AxisValues[OpenTypeTag.Parse("ital")]);
+            Assert.Equal(700d, bold.VariationSettings!.TryGetValue(OpenTypeTag.Parse("wght"), out var bold7Value) ? bold7Value : double.NaN);
+            Assert.Equal(0d, bold.VariationSettings!.TryGetValue(OpenTypeTag.Parse("ital"), out var bold0Value) ? bold0Value : double.NaN);
 
             Assert.Equal("Inter-Regular.ttf#0", Describe(italic));
             Assert.Equal(FontWeight.Normal, italic.Weight);
             Assert.Equal(FontStyle.Italic, italic.Style);
-            Assert.Equal(1f, italic.AxisValues![OpenTypeTag.Parse("ital")]);
+            Assert.Equal(1d, italic.VariationSettings!.TryGetValue(OpenTypeTag.Parse("ital"), out var italic1Value) ? italic1Value : double.NaN);
 
             Assert.True(catalog.TryGetFamilyFaces("sans-serif", out var faces));
             Assert.Equal(new[] { (400, false), (700, false), (400, true) },
                 faces.Select(x => ((int)x.Weight, x.Style == FontStyle.Italic)));
-            Assert.All(faces, x => Assert.NotNull(x.AxisValues));
+            Assert.All(faces, x => Assert.NotNull(x.VariationSettings));
 
             // Entries without axes keep the designed properties of their face.
-            Assert.Null(MatchFamily(catalog, "serif").AxisValues);
+            Assert.Null(MatchFamily(catalog, "serif").VariationSettings);
         }
 
         [Fact]

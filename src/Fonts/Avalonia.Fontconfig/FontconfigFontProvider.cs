@@ -567,7 +567,9 @@ namespace Avalonia.Media.Fonts
 
             var postScriptName = FcNative.GetString(pattern, FcNative.PostScriptName, 0);
 
-            return new SystemFontFace(family!, style, fontWeight, stretch, file!, index, postScriptName, axisValues);
+            return new SystemFontFace(family!, style, fontWeight, stretch, file!, index, postScriptName,
+                axisValues is null ? null :
+                    new FontVariationSettings(System.Linq.Enumerable.Select(axisValues, x => new FontVariation(x.Key, x.Value))));
         }
 
         private IReadOnlyDictionary<OpenTypeTag, float>? GetNamedInstance(string file, int index, int instance)

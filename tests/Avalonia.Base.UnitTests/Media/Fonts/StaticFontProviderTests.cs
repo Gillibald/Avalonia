@@ -142,9 +142,9 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.True(provider.TryMatchFamily("Inter", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
                 out var bold));
 
-            Assert.NotNull(first.Identity);
-            Assert.Equal(first.Identity, second.Identity);
-            Assert.NotEqual(first.Identity, bold.Identity);
+            Assert.NotNull(first.Source);
+            Assert.Equal(first.Source, second.Source);
+            Assert.NotEqual(first.Source, bold.Source);
         }
 
         [Fact]

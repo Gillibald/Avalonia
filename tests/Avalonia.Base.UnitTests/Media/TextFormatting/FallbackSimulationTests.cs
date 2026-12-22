@@ -364,7 +364,7 @@ namespace Avalonia.Base.UnitTests.Media.TextFormatting
                 _data = data;
             }
 
-            public override bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+            internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {
                 fontMemory = null;
 

@@ -23,13 +23,15 @@ namespace Avalonia.DirectWrite.UnitTests
             Assert.SkipUnless(provider.TryMatchFamily(SegoeUIVariableText, FontStyle.Normal, FontWeight.Bold,
                 FontStretch.Normal, out var bold), "Segoe UI Variable is not installed.");
 
-            Assert.NotNull(bold.AxisValues);
-            Assert.Equal(700, bold.AxisValues[s_wght]);
-            Assert.Equal(10.5f, bold.AxisValues[s_opsz]);
+            Assert.NotNull(bold.VariationSettings);
+            Assert.True(bold.VariationSettings.TryGetValue(s_wght, out var weight));
+            Assert.True(bold.VariationSettings.TryGetValue(s_opsz, out var opticalSize));
+            Assert.Equal(700, weight);
+            Assert.Equal(10.5, opticalSize);
 
             Assert.True(provider.TryMatchFamily("Arial", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
                 out var staticFace));
-            Assert.Null(staticFace.AxisValues);
+            Assert.Null(staticFace.VariationSettings);
         }
 
         [Win32Fact]

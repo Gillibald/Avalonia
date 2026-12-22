@@ -66,10 +66,7 @@ namespace Avalonia.Media.Fonts.Tables
             GlyphDataFormat = glyphDataFormat;
         }
 
-        public static bool TryLoad(GlyphTypeface glyphTypeface, [NotNullWhen(true)] out HeadTable? headTable)
-        {
-            return TryLoad(glyphTypeface.FontMemory, out headTable);
-        }
+        public static bool TryLoad(GlyphTypeface glyphTypeface, [NotNullWhen(true)] out HeadTable? headTable) => TryLoad(glyphTypeface.FontMemory, out headTable);
 
         public static bool TryLoad(IFontMemory fontMemory, [NotNullWhen(true)] out HeadTable? headTable)
         {

@@ -82,15 +82,13 @@ namespace Avalonia.Harfbuzz
                 return null;
             }
 
-            // Pin the table memory for the lifetime of the blob. This is zero-copy for
-            // array-backed as well as native or memory-mapped font memories.
+            // Pinning works for managed arrays and mapped font files alike, so no table is copied.
             var handle = table.Pin();
-
-            var release = new ReleaseDelegate(() => handle.Dispose());
 
             unsafe
             {
-                return new Blob((IntPtr)handle.Pointer, table.Length, MemoryMode.ReadOnly, release);
+                return new Blob((IntPtr)handle.Pointer, table.Length, MemoryMode.ReadOnly,
+                    new ReleaseDelegate(() => handle.Dispose()));
             }
         }
 

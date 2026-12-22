@@ -1,14 +1,16 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 
 namespace Avalonia.Media.Fonts
 {
     /// <summary>
     /// Identity of a font file by content, for font data that arrives without a path (streams of
     /// a native font manager). Two files are taken to be the same when their lengths, their
-    /// <c>ttcf</c> headers and every face's table directory are equal byte for byte, and the
-    /// <c>head</c> and <c>name</c> tables of every face hash equally. Table records carry each
-    /// table's checksum, offset and length, so this tells files apart without reading them whole.
+    /// <c>ttcf</c> headers and every face's table directory are equal byte for byte, and their
+    /// tables hash equally. Table records carry each table's checksum, offset and length, so this
+    /// tells files apart without reading them whole: <c>head</c>, <c>name</c> and tables without a
+    /// checksum are hashed completely, all others in samples, since checksums can be out of date.
     /// </summary>
     internal readonly struct FontContentKey : IEquatable<FontContentKey>
     {
@@ -18,8 +20,8 @@ namespace Avalonia.Media.Fonts
         private const int TableDirectoryHeaderSize = 12;
         private const int TableRecordSize = 16;
 
-        // Bounds that no real font reaches; they keep a damaged header from driving huge reads.
-        private const int MaxFaceCount = 4096;
+        private const int SampleCount = 4;
+        private const int SampleSize = 64;
 
         private readonly byte[]? _directories;
         private readonly ulong _tableHash;
@@ -68,7 +70,7 @@ namespace Avalonia.Media.Fonts
 
         /// <summary>
         /// Creates the key of a font file of the specified length through random-access reads,
-        /// touching only its headers, table directories and <c>head</c> and <c>name</c> tables.
+        /// touching only its headers, table directories and parts of its tables.
         /// </summary>
         public static bool TryCreate(long length, Reader read, out FontContentKey key)
         {
@@ -108,7 +110,7 @@ namespace Avalonia.Media.Fonts
             {
                 var faceCount = BinaryPrimitives.ReadUInt32BigEndian(header.Slice(8));
 
-                if (faceCount == 0 || faceCount > MaxFaceCount)
+                if (faceCount == 0 || faceCount > SfntFace.MaxFaceCount)
                 {
                     return false;
                 }
@@ -122,9 +124,11 @@ namespace Avalonia.Media.Fonts
                     return false;
                 }
 
-                faceOffsets = new int[faceCount];
+                // Faces can share a directory. The header holds every face's offset, so each directory
+                // is needed only once.
+                var distinctOffsets = new SortedSet<int>();
 
-                for (var i = 0; i < faceOffsets.Length; i++)
+                for (var i = 0; i < faceCount; i++)
                 {
                     var offset = BinaryPrimitives.ReadUInt32BigEndian(offsets.AsSpan(4 * i));
 
@@ -133,8 +137,11 @@ namespace Avalonia.Media.Fonts
                         return false;
                     }
 
-                    faceOffsets[i] = (int)offset;
+                    distinctOffsets.Add((int)offset);
                 }
+
+                faceOffsets = new int[distinctOffsets.Count];
+                distinctOffsets.CopyTo(faceOffsets);
             }
             else
             {
@@ -143,7 +150,7 @@ namespace Avalonia.Media.Fonts
 
             // Directory sizes first, so the key's bytes are read into one array.
             var directorySizes = new int[faceOffsets.Length];
-            var total = headerSize;
+            var total = (long)headerSize;
 
             for (var i = 0; i < faceOffsets.Length; i++)
             {
@@ -162,6 +169,12 @@ namespace Avalonia.Media.Fonts
                 }
 
                 total += directorySizes[i];
+
+                // Directories of a valid font do not overlap, so together they fit into the file.
+                if (total > length)
+                {
+                    return false;
+                }
             }
 
             var directories = new byte[total];
@@ -173,6 +186,11 @@ namespace Avalonia.Media.Fonts
 
             var hash = FnvOffsetBasis;
             var position = headerSize;
+
+            // Faces share tables. Different tables do not overlap in a valid font, so hashing never
+            // needs to read more than the file's length.
+            var tables = new HashSet<(uint, uint)>();
+            var remaining = length;
 
             for (var i = 0; i < faceOffsets.Length; i++)
             {
@@ -189,18 +207,48 @@ namespace Avalonia.Media.Fonts
                 {
                     var tag = BinaryPrimitives.ReadUInt32BigEndian(directory.Slice(record));
 
-                    if (tag != HeadTag && tag != NameTag)
+                    var checksum = BinaryPrimitives.ReadUInt32BigEndian(directory.Slice(record + 4));
+                    var tableOffset = BinaryPrimitives.ReadUInt32BigEndian(directory.Slice(record + 8));
+                    var tableLength = BinaryPrimitives.ReadUInt32BigEndian(directory.Slice(record + 12));
+
+                    var isComplete = tag == HeadTag || tag == NameTag || checksum == 0;
+
+                    if ((ulong)tableOffset + tableLength > (ulong)length)
+                    {
+                        // Only the tables the key depends on have to be intact.
+                        if (tag == HeadTag || tag == NameTag)
+                        {
+                            return false;
+                        }
+
+                        continue;
+                    }
+
+                    if (!tables.Add((tableOffset, tableLength)))
                     {
                         continue;
                     }
 
-                    var tableOffset = BinaryPrimitives.ReadUInt32BigEndian(directory.Slice(record + 8));
-                    var tableLength = BinaryPrimitives.ReadUInt32BigEndian(directory.Slice(record + 12));
-
-                    if ((ulong)tableOffset + tableLength > (ulong)length ||
-                        !TryHash(read, tableOffset, tableLength, ref hash))
+                    if (isComplete || tableLength <= SampleCount * SampleSize)
                     {
-                        return false;
+                        remaining -= tableLength;
+
+                        if (remaining < 0 || !TryHash(read, tableOffset, tableLength, ref hash))
+                        {
+                            return false;
+                        }
+
+                        continue;
+                    }
+
+                    for (var sample = 0; sample < SampleCount; sample++)
+                    {
+                        var sampleOffset = (tableLength - SampleSize) * (long)sample / (SampleCount - 1);
+
+                        if (!TryHash(read, tableOffset + sampleOffset, SampleSize, ref hash))
+                        {
+                            return false;
+                        }
                     }
                 }
             }

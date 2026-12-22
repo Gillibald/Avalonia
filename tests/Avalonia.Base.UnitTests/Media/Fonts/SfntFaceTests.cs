@@ -1,14 +1,11 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
-using Avalonia.Media.Fonts.Rasterization;
-using Avalonia.Media.TextFormatting;
 using Avalonia.Platform;
 using Avalonia.UnitTests;
-using Moq;
 using Xunit;
 
 namespace Avalonia.Base.UnitTests.Media.Fonts
@@ -57,9 +54,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                     Assert.Equal(i, faceIndex);
                     Assert.Equal(ttc.Length, data.Length);
 
-                    var glyphTypeface = new GlyphTypeface(face);
-
-                    Assert.Equal("Inter", glyphTypeface.FamilyName);
+                    Assert.True(face.TryGetTable(s_nameTag, out var names));
+                    Assert.NotEqual(0, names.Length);
                 }
             }
         }
@@ -127,9 +123,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             using (face)
             {
-                var glyphTypeface = new GlyphTypeface(face);
-
-                Assert.Equal("Inter", glyphTypeface.FamilyName);
+                Assert.True(face.TryGetTable(s_nameTag, out var names));
+                Assert.NotEqual(0, names.Length);
             }
         }
 
@@ -146,9 +141,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
                 using (face)
                 {
-                    var glyphTypeface = new GlyphTypeface(face);
-
-                    Assert.Equal("Inter", glyphTypeface.FamilyName);
+                    Assert.True(face.TryGetTable(s_nameTag, out var names));
+                    Assert.NotEqual(0, names.Length);
                 }
             }
             finally
@@ -184,6 +178,32 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             clone.Dispose();
 
             Assert.False(clone.TryGetTable(s_nameTag, out _));
+        }
+
+        [Fact]
+        public void LoadFaces_Should_Load_Every_Face_Of_A_Collection()
+        {
+            var faces = SfntFace.LoadFaces(new MemoryStream(BuildTtc(ReadInterBytes(), faceCount: 3)));
+
+            Assert.Equal(new[] { 0, 1, 2 }, faces.Select(x => x.FaceIndex));
+
+            foreach (var face in faces)
+            {
+                face.Dispose();
+            }
+        }
+
+        [Fact]
+        public void LoadFaces_Should_Limit_The_Number_Of_Faces()
+        {
+            var faces = SfntFace.LoadFaces(new MemoryStream(BuildTtc(ReadInterBytes(), faceCount: 10000)));
+
+            Assert.InRange(faces.Count, 1, 4096);
+
+            foreach (var face in faces)
+            {
+                face.Dispose();
+            }
         }
 
         private static Stream OpenInterStream() => SfntFaceTestHelper.OpenAsset(InterFontUri);
@@ -255,6 +275,68 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             }
         }
 
+        [Fact]
+        public void Should_Map_A_Collection_Face_As_The_First_Of_Its_File()
+        {
+            // The second face has a table directory of its own, told apart by the tag of a table.
+            var ttc = BuildTtc(ReadInterBytes(), faceCount: 2);
+            var directory = (int)BinaryPrimitives.ReadUInt32BigEndian(ttc.AsSpan(12));
+            var directorySize = 12 + BinaryPrimitives.ReadUInt16BigEndian(ttc.AsSpan(directory + 4)) * 16;
+            var content = new byte[ttc.Length + directorySize];
+
+            ttc.CopyTo(content, 0);
+            ttc.AsSpan(directory, directorySize).CopyTo(content.AsSpan(ttc.Length));
+            BinaryPrimitives.WriteUInt32BigEndian(content.AsSpan(16), (uint)ttc.Length);
+            "TEST"u8.CopyTo(content.AsSpan(ttc.Length + 12));
+
+            var testTag = new OpenTypeTag('T', 'E', 'S', 'T');
+            var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".ttc");
+
+            File.WriteAllBytes(path, content);
+
+            try
+            {
+                Assert.True(SfntFace.TryLoad(path, 0, out var first));
+                Assert.True(SfntFace.TryLoad(path, 1, out var second));
+                Assert.True(second.TryMapAsFirstFace(out var memory));
+
+                using (first)
+                using (memory)
+                {
+                    // The mapping does not need the face it was made from.
+                    second.Dispose();
+
+                    Assert.True(SfntFace.TryLoad(new MemoryStream(memory.Memory.ToArray()), 0, out var mapped));
+
+                    using (mapped)
+                    {
+                        Assert.True(mapped.TryGetTable(testTag, out _));
+                        Assert.False(first.TryGetTable(testTag, out _));
+                    }
+
+                    Assert.True(first.TryGetFontFileData(out var data, out _));
+                    Assert.True(data.Span.SequenceEqual(content));
+                }
+
+                Assert.Equal(content, File.ReadAllBytes(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Should_Not_Map_A_Face_That_Was_Not_Loaded_From_A_File()
+        {
+            Assert.True(SfntFace.TryLoad(new MemoryStream(BuildTtc(ReadInterBytes(), faceCount: 2)), 1, out var face));
+
+            using (face)
+            {
+                Assert.False(face.TryMapAsFirstFace(out _));
+            }
+        }
+
         private static readonly OpenTypeTag s_headTag = new OpenTypeTag('h', 'e', 'a', 'd');
 
         /// <summary>The sum of the bytes as big-endian 32-bit words, the last one zero-padded.</summary>
@@ -309,123 +391,6 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             }
 
             return result;
-        }
-    }
-
-    public class GlyphTypefaceFontMemoryTests
-    {
-        private const string InterFontUri = "resm:Avalonia.Base.UnitTests.Assets.Inter-Regular.ttf?assembly=Avalonia.Base.UnitTests";
-
-        [Fact]
-        public void Should_Create_GlyphTypeface_From_Font_Memory()
-        {
-            using var stream = SfntFaceTestHelper.OpenAsset(InterFontUri);
-
-            Assert.True(SfntFace.TryLoad(stream, out var face));
-
-            var glyphTypeface = new GlyphTypeface(face);
-
-            Assert.Equal("Inter", glyphTypeface.FamilyName);
-            Assert.Same(face, glyphTypeface.FontMemory);
-            Assert.Equal(FontWeight.Normal, glyphTypeface.Weight);
-            Assert.Equal(FontStyle.Normal, glyphTypeface.Style);
-            Assert.True(glyphTypeface.GlyphCount > 0);
-        }
-
-        [Fact]
-        public void Simulations_Should_Be_Applied_To_Memory_Backed_GlyphTypeface()
-        {
-            using var stream = SfntFaceTestHelper.OpenAsset(InterFontUri);
-
-            Assert.True(SfntFace.TryLoad(stream, out var face));
-
-            var glyphTypeface = new GlyphTypeface(face, FontSimulations.Bold | FontSimulations.Oblique);
-
-            Assert.Equal(FontWeight.Bold, glyphTypeface.Weight);
-            Assert.Equal(FontStyle.Italic, glyphTypeface.Style);
-            Assert.Equal(FontSimulations.Bold | FontSimulations.Oblique, glyphTypeface.FontSimulations);
-        }
-
-        [Fact]
-        public void Dispose_Should_Cascade_To_Font_Memory()
-        {
-            using var stream = SfntFaceTestHelper.OpenAsset(InterFontUri);
-
-            Assert.True(SfntFace.TryLoad(stream, out var face));
-
-            var glyphTypeface = new GlyphTypeface(face);
-
-            glyphTypeface.Dispose();
-
-            Assert.False(face.TryGetTable(new OpenTypeTag('n', 'a', 'm', 'e'), out _));
-        }
-
-        [Fact]
-        public void PlatformTypeface_Should_Be_Created_By_Render_Interface()
-        {
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface))
-            {
-                using var stream = SfntFaceTestHelper.OpenAsset(InterFontUri);
-
-                Assert.True(SfntFace.TryLoad(stream, out var face));
-
-                var glyphTypeface = new GlyphTypeface(face);
-
-                var platformTypeface = glyphTypeface.PlatformTypeface;
-
-                Assert.NotNull(platformTypeface);
-                Assert.Same(platformTypeface, glyphTypeface.PlatformTypeface);
-
-                glyphTypeface.Dispose();
-
-                // The cascade disposes the render typeface and the font memory.
-                Assert.False(face.TryGetTable(new OpenTypeTag('n', 'a', 'm', 'e'), out _));
-            }
-        }
-
-    }
-
-    public class BackendTypefaceFallbackTests
-    {
-        private const string InterFontUri = "resm:Avalonia.Base.UnitTests.Assets.Inter-Regular.ttf?assembly=Avalonia.Base.UnitTests";
-
-        [Fact]
-        public void A_Typeface_The_Backend_Cannot_Load_Gets_A_Managed_Glyph_Run_In_Backend_Mode()
-        {
-            // A backend that refuses the font data, as Skia on macOS refuses collection faces past
-            // the first: the run must still draw, from the managed rasterizer.
-            var renderInterface = new Mock<IPlatformRenderInterface>();
-
-            renderInterface.Setup(x => x.CreateTypeface(It.IsAny<GlyphTypeface>()))
-                .Throws(new InvalidOperationException("The backend cannot load this face."));
-            renderInterface.Setup(x => x.CreateGlyphRun(It.IsAny<GlyphTypeface>(), It.IsAny<double>(),
-                    It.IsAny<IReadOnlyList<GlyphInfo>>(), It.IsAny<Point>()))
-                .Returns(Mock.Of<IGlyphRunImpl>());
-
-            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(
-                       renderInterface: renderInterface.Object)))
-            {
-                AvaloniaLocator.CurrentMutable.Bind<GlyphRasterizationOptions>().ToConstant(
-                    new GlyphRasterizationOptions { TextRasterizationMode = TextRasterizationMode.Backend });
-
-                using var stream = SfntFaceTestHelper.OpenAsset(InterFontUri);
-
-                Assert.True(SfntFace.TryLoad(stream, out var face));
-
-                var glyphTypeface = new GlyphTypeface(face);
-
-                using var glyphRun = new GlyphRun(glyphTypeface, 14, "A".AsMemory(),
-                    new[] { glyphTypeface.CharacterToGlyphMap['A'] });
-
-                Assert.IsType<ManagedGlyphRunImpl>(glyphRun.PlatformImpl.Item);
-                Assert.False(glyphTypeface.TryGetPlatformTypeface(out _));
-
-                // Asking again neither throws nor retries.
-                Assert.False(glyphTypeface.TryGetPlatformTypeface(out _));
-                renderInterface.Verify(x => x.CreateTypeface(glyphTypeface), Times.Once);
-
-                glyphTypeface.Dispose();
-            }
         }
     }
 

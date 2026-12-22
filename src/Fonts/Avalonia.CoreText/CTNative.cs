@@ -32,6 +32,7 @@ namespace Avalonia.Media.Fonts
         public static IntPtr FontWeightTrait { get; private set; }
         public static IntPtr FontWidthTrait { get; private set; }
         public static IntPtr FontSymbolicTrait { get; private set; }
+        public static IntPtr FontSlantTrait { get; private set; }
 
         // Optional: without it descriptors carry no instance position and the font system derives
         // the instance from the font, so a missing export must not disable the binding.
@@ -80,6 +81,7 @@ namespace Avalonia.Media.Fonts
                 FontWeightTrait = ReadConstant(coreText, "kCTFontWeightTrait");
                 FontWidthTrait = ReadConstant(coreText, "kCTFontWidthTrait");
                 FontSymbolicTrait = ReadConstant(coreText, "kCTFontSymbolicTrait");
+                FontSlantTrait = ReadConstant(coreText, "kCTFontSlantTrait");
 
                 TypeDictionaryKeyCallBacks = NativeLibrary.GetExport(coreFoundation, "kCFTypeDictionaryKeyCallBacks");
                 TypeDictionaryValueCallBacks = NativeLibrary.GetExport(coreFoundation, "kCFTypeDictionaryValueCallBacks");

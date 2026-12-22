@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -103,6 +103,8 @@ namespace Avalonia.Media.Fonts
         /// Computes the algorithmic style simulations needed to satisfy a request from a face
         /// with the specified designed properties: bold when a weight of at least 600 is requested
         /// from a lighter face, oblique when a non-normal style is requested from an upright face.
+        /// Any slanted face, italic or oblique, satisfies a slanted request, and slanting it again
+        /// would draw it at twice the angle.
         /// One policy for all platform bindings; providers return designed properties only.
         /// </summary>
         private protected static FontSimulations GetFontSimulations(FontStyle requestedStyle, FontWeight requestedWeight,
@@ -110,7 +112,7 @@ namespace Avalonia.Media.Fonts
         {
             var fontSimulations = FontSimulations.None;
 
-            if ((int)requestedWeight >= 600 && (int)weight < 600)
+            if ((int)requestedWeight >= 600 && weight < requestedWeight)
             {
                 fontSimulations |= FontSimulations.Bold;
             }
@@ -121,6 +123,28 @@ namespace Avalonia.Media.Fonts
             }
 
             return fontSimulations;
+        }
+
+        /// <summary>
+        /// Gets the simulations of a face a request still needs: a Bold Italic made from a simulated Bold
+        /// stays bold, while an upright Black made from a simulated Bold Italic drops the slant.
+        /// </summary>
+        private protected static FontSimulations GetRetainedSimulations(GlyphTypeface glyphTypeface,
+            FontStyle requestedStyle, FontWeight requestedWeight)
+        {
+            var requested = FontSimulations.None;
+
+            if (requestedWeight >= FontWeight.SemiBold)
+            {
+                requested |= FontSimulations.Bold;
+            }
+
+            if (requestedStyle != FontStyle.Normal)
+            {
+                requested |= FontSimulations.Oblique;
+            }
+
+            return requested & glyphTypeface.FontSimulations;
         }
 
         public virtual bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
@@ -145,10 +169,22 @@ namespace Avalonia.Media.Fonts
         /// </summary>
         internal bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
             string? familyName, CultureInfo? culture, Script shapingScript, bool emojiPresentation, out Typeface match)
+            => TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, shapingScript,
+                emojiPresentation, out match, out _);
+
+        /// <summary>
+        /// Character-to-typeface match that also returns the matched face where the collection knows it.
+        /// A lookup of <paramref name="match"/> can find another face of the family, one that does not
+        /// have the character.
+        /// </summary>
+        internal virtual bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
+            string? familyName, CultureInfo? culture, Script shapingScript, bool emojiPresentation,
+            out Typeface match, out GlyphTypeface? glyphTypeface)
         {
             EnsureFamilies();
 
             match = default;
+            glyphTypeface = null;
 
             var key = new FontCollectionKey { Style = style, Weight = weight, Stretch = stretch };
             var cp = new Codepoint((uint)codepoint);
@@ -161,7 +197,7 @@ namespace Avalonia.Media.Fonts
             // --- Tier A: requested family, coverage-checked, culture-compatible ---
             if (familyName != null &&
                 _glyphTypefaceCache.TryGetValue(familyName, out var requestedFamily) &&
-                TryGetCoveringMatchForFamily(requestedFamily, key, codepoint, culture, shapingScript, out var requestedGlyphTypeface) &&
+                TryGetCoveringMatchForFamily(familyName, requestedFamily, key, codepoint, culture, shapingScript, allowSymbolAlias: true, out var requestedGlyphTypeface) &&
                 IsCultureCompatible(requestedGlyphTypeface, culture, script))
             {
                 match = BuildTypefaceWithSynthesis(requestedGlyphTypeface, familyName, key);
@@ -175,7 +211,7 @@ namespace Avalonia.Media.Fonts
                     cachedFamily != null &&
                     !string.Equals(cachedFamily, familyName, StringComparison.OrdinalIgnoreCase) &&
                     _glyphTypefaceCache.TryGetValue(cachedFamily, out var cachedTypefaces) &&
-                    TryGetCoveringMatchForFamily(cachedTypefaces, key, codepoint, culture, shapingScript, out var cachedGlyphTypeface))
+                    TryGetCoveringMatchForFamily(cachedFamily, cachedTypefaces, key, codepoint, culture, shapingScript, allowSymbolAlias: false, out var cachedGlyphTypeface))
                 {
                     match = BuildTypefaceWithSynthesis(cachedGlyphTypeface, cachedFamily, key);
                     return true;
@@ -195,9 +231,13 @@ namespace Avalonia.Media.Fonts
             {
                 // The sweep returns the nearest cached key for the winning family. A codepoint the
                 // bucket family can't cover (e.g. the Simplified-only 华 when the bucket is a JP font)
-                // lands here, so the exact-key upgrade is needed here too: otherwise a Bold face cached
-                // for an earlier run is rendered for a Normal request.
-                bestGt = PreferExactKey(bestGt, key, codepoint, culture, shapingScript);
+                // lands here, so the platform's match for the requested key is needed here too:
+                // otherwise a Bold face cached for an earlier run is rendered for a Normal request.
+                if (_glyphTypefaceCache.TryGetValue(bestFamilyName, out var bestFamily))
+                {
+                    bestGt = PreferPlatformMatch(bestGt, bestFamilyName, bestFamily, key, codepoint, culture,
+                        shapingScript, allowSymbolAlias: false);
+                }
 
                 if (FontFallbackScriptHints.IsLocaleSensitive(refinedScript) || culture != null)
                 {
@@ -234,26 +274,39 @@ namespace Avalonia.Media.Fonts
                     RecordBucketFamily(scriptKey, emojiGt.FamilyName);
                     hasCacheEntry = true;
 
-                    if (emojiGt.CharacterToGlyphMap.TryGetGlyph(codepoint, out _))
+                    if (emojiGt.CharacterToGlyphMap.ContainsGlyph(codepoint, allowSymbolAlias: false))
                     {
                         match = BuildTypefaceWithSynthesis(emojiGt, null, key);
                         return true;
                     }
                 }
+                // A symbol font the text did not ask for is no match, but says nothing about the rest of the
+                // bucket either, so it must not leave a negative entry behind.
+                var rejectedSymbolFont = false;
 
                 if (!platformAlreadyAttempted &&
-                    TryMatchCharacterFromPlatform(codepoint, key, familyName, culture, out var platformGt))
+                    TryMatchCharacterFromPlatform(codepoint, key, familyName, culture, out var platformGt) &&
+                    !(rejectedSymbolFont = platformGt.CharacterToGlyphMap.IsSymbolAlias(codepoint) &&
+                        (familyName == null || !IsOfFamily(platformGt, familyName))))
                 {
                     // Keep any existing positive hint (TryAdd won't overwrite); registering the match
                     // lets later lookups for this codepoint be served by Tier C without the platform.
                     RecordBucketFamily(scriptKey, platformGt.FamilyName);
+
+                    // A face of the requested family is also its answer for the requested key, where
+                    // Tier A looks for it, so a later request does not ask the platform again.
+                    if (familyName != null && IsOfFamily(platformGt, familyName))
+                    {
+                        TryAddGlyphTypeface(familyName, key, platformGt);
+                    }
+
                     match = BuildTypefaceWithSynthesis(platformGt, null, key);
                     return true;
                 }
 
                 // Record a negative only when nothing was cached for the bucket yet, so a positive hint
                 // for one codepoint isn't downgraded to a negative by another the platform can't place.
-                if (!hasCacheEntry)
+                if (!hasCacheEntry && !rejectedSymbolFont)
                 {
                     _scriptFallbackCache.TryAdd(scriptKey, null);
                 }
@@ -264,7 +317,12 @@ namespace Avalonia.Media.Fonts
             if (TryMatchInCache(cp, key, familyName, culture, script, refinedScript, shapingScript, emojiPresentation,
                     isLastResort: false, writingSystemOnly: false, out var coveringGt, out var coveringFamilyName))
             {
-                coveringGt = PreferExactKey(coveringGt, key, codepoint, culture, shapingScript);
+                if (_glyphTypefaceCache.TryGetValue(coveringFamilyName, out var coveringFamily))
+                {
+                    coveringGt = PreferPlatformMatch(coveringGt, coveringFamilyName, coveringFamily, key, codepoint,
+                        culture, shapingScript, allowSymbolAlias: false);
+                }
+
                 match = BuildTypefaceWithSynthesis(coveringGt, coveringFamilyName, key);
                 return true;
             }
@@ -327,7 +385,8 @@ namespace Avalonia.Media.Fonts
                     continue;
                 }
 
-                if (!TryGetCoveringMatch(glyphTypefaces, key, (int)codepoint.Value, isLastResort, shapingScript, out var candidate))
+                if (!TryGetCoveringMatch(glyphTypefaces, key, (int)codepoint.Value, isLastResort, shapingScript,
+                        allowSymbolAlias: false, out var candidate))
                 {
                     continue;
                 }
@@ -483,7 +542,7 @@ namespace Avalonia.Media.Fonts
         /// positions, then a simulation of the nearest face. Returns <paramref name="glyphTypeface"/>
         /// when nothing gets closer.
         /// </summary>
-        private GlyphTypeface ResolveFromFace(GlyphTypeface glyphTypeface, FontCollectionKey key)
+        private protected GlyphTypeface ResolveFromFace(GlyphTypeface glyphTypeface, FontCollectionKey key)
         {
             // A one-face family: the face is registered under its style alone, the way a request
             // is keyed.
@@ -529,55 +588,90 @@ namespace Avalonia.Media.Fonts
 
         /// <summary>
         /// Resolves a covering face for a single family at the requested key. Takes the cheap cached
-        /// covering match first (an exact-key hit needs nothing more) and only escalates to the exact
-        /// key when that match differs in any axis, so a Bold (or Italic, or Condensed) face cached for
-        /// one run is not reused for a differently-keyed request of the same family.
+        /// covering match first (an exact-key hit needs nothing more) and only asks the platform when
+        /// that match differs in any axis, so a Bold (or Italic, or Condensed) face cached for one run
+        /// is not reused for a differently-keyed request of the same family.
         /// </summary>
         private bool TryGetCoveringMatchForFamily(
+            string familyName,
             ConcurrentDictionary<FontCollectionKey, GlyphTypeface?> glyphTypefaces,
             FontCollectionKey key,
             int codepoint,
             CultureInfo? culture,
             Script shapingScript,
+            bool allowSymbolAlias,
             [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
-            if (!TryGetCoveringMatch(glyphTypefaces, key, codepoint, isLastResort: false, shapingScript, out glyphTypeface))
+            if (!TryGetCoveringMatch(glyphTypefaces, key, codepoint, isLastResort: false, shapingScript, allowSymbolAlias, out glyphTypeface))
             {
                 return false;
             }
 
-            glyphTypeface = PreferExactKey(glyphTypeface, key, codepoint, culture, shapingScript);
+            glyphTypeface = PreferPlatformMatch(glyphTypeface, familyName, glyphTypefaces, key, codepoint, culture,
+                shapingScript, allowSymbolAlias);
             return true;
         }
 
         /// <summary>
-        /// When <paramref name="glyphTypeface"/> differs from the requested <paramref name="key"/> in
-        /// any axis (style, weight or stretch), asks the platform for the exact-key face of the same
-        /// family - the only source of a key the cache lacks - via <see cref="TryMatchCharacterFromPlatform"/>,
-        /// and returns it when it is an exact, shapeable match; otherwise returns the input unchanged.
-        /// The platform is consulted only on a mismatch, and a collection without one keeps the
-        /// neighbouring match. This guards every key axis, not just weight.
+        /// When <paramref name="glyphTypeface"/>, a covering face cached for <paramref name="familyName"/>,
+        /// differs from the requested <paramref name="key"/> in any axis (style, weight or stretch) and is
+        /// not the face already chosen for that key, asks the platform for the family's face at the
+        /// requested key via <see cref="TryMatchCharacterFromPlatform"/> and returns it when it covers
+        /// the codepoint and can shape; otherwise returns the input unchanged. A collection without a
+        /// platform keeps the neighbouring match.
         /// </summary>
-        private GlyphTypeface PreferExactKey(
+        /// <remarks>
+        /// The cache holds only the faces earlier requests resolved, so its nearest face can be one the
+        /// platform judged worse, such as an italic face for an upright request. The platform matches
+        /// the request against every face of the family, so its answer is the match even when it is
+        /// not the requested key, as for a SemiBold request a family answers with its Bold face. An
+        /// answer of that family is cached under the requested key of <paramref name="familyName"/>,
+        /// where the next request for it looks.
+        /// </remarks>
+        private GlyphTypeface PreferPlatformMatch(
             GlyphTypeface glyphTypeface,
+            string familyName,
+            ConcurrentDictionary<FontCollectionKey, GlyphTypeface?> glyphTypefaces,
             FontCollectionKey key,
             int codepoint,
             CultureInfo? culture,
-            Script shapingScript)
+            Script shapingScript,
+            bool allowSymbolAlias)
         {
-            // The platform's character match, biased by the family already resolved, yields that family
-            // at the requested key when it has that face (MatchCharacter covers the codepoint, so no
-            // extra coverage check is needed). Accept it only when it is the exact key and can shape.
-            if (!glyphTypeface.ToFontCollectionKey().StyleEquals(key) &&
-                TryMatchCharacterFromPlatform(codepoint, key, glyphTypeface.FamilyName, culture, out var exact) &&
-                exact.ToFontCollectionKey().StyleEquals(key) &&
-                CanShape(exact, shapingScript))
+            // A face cached under the requested key is the answer chosen for that key, so the platform
+            // would only return it again.
+            if (glyphTypefaces.TryGetValue(key, out var cached) && ReferenceEquals(cached, glyphTypeface))
             {
-                return exact;
+                return glyphTypeface;
+            }
+
+            if (glyphTypeface.ToFontCollectionKey().StyleEquals(key))
+            {
+                return glyphTypeface;
+            }
+
+            if (TryMatchCharacterFromPlatform(codepoint, key, familyName, culture, out var platformMatch) &&
+                platformMatch.CharacterToGlyphMap.ContainsGlyph(codepoint, allowSymbolAlias && IsOfFamily(platformMatch, familyName)) &&
+                CanShape(platformMatch, shapingScript))
+            {
+                if (IsOfFamily(platformMatch, familyName))
+                {
+                    TryAddGlyphTypeface(familyName, key, platformMatch);
+                }
+
+                return platformMatch;
             }
 
             return glyphTypeface;
         }
+
+        /// <summary>
+        /// Gets whether a face belongs to a family. A face such as Arial Black reports its own family
+        /// name and Arial as its typographic one.
+        /// </summary>
+        private static bool IsOfFamily(GlyphTypeface glyphTypeface, string familyName)
+            => string.Equals(glyphTypeface.TypographicFamilyName, familyName, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(glyphTypeface.FamilyName, familyName, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// Picks a variant of the family that both is close to the requested key and actually maps
@@ -595,13 +689,14 @@ namespace Avalonia.Media.Fonts
             int codepoint,
             bool isLastResort,
             Script shapingScript,
+            bool allowSymbolAlias,
             [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
             // Exact key first.
             if (glyphTypefaces.TryGetValue(key, out glyphTypeface) &&
                 glyphTypeface != null &&
                 glyphTypeface.IsLastResort == isLastResort &&
-                glyphTypeface.CharacterToGlyphMap.TryGetGlyph(codepoint, out _) &&
+                glyphTypeface.CharacterToGlyphMap.ContainsGlyph(codepoint, allowSymbolAlias) &&
                 CanShape(glyphTypeface, shapingScript))
             {
                 return true;
@@ -623,7 +718,7 @@ namespace Avalonia.Media.Fonts
                     continue;
                 }
 
-                if (!candidate.CharacterToGlyphMap.TryGetGlyph(codepoint, out _) ||
+                if (!candidate.CharacterToGlyphMap.ContainsGlyph(codepoint, allowSymbolAlias) ||
                     !CanShape(candidate, shapingScript))
                 {
                     continue;
@@ -688,25 +783,14 @@ namespace Avalonia.Media.Fonts
                 return false;
             }
 
-            var fontSimulations = FontSimulations.None;
-
-            if (style != FontStyle.Normal && glyphTypeface.Style != style)
-            {
-                fontSimulations |= FontSimulations.Oblique;
-            }
-
-            if ((int)weight >= 600 && glyphTypeface.Weight < weight)
-            {
-                fontSimulations |= FontSimulations.Bold;
-            }
+            var fontSimulations = GetFontSimulations(style, weight, glyphTypeface.Style, glyphTypeface.Weight);
 
             if (fontSimulations == FontSimulations.None)
             {
                 return false;
             }
 
-            // The source may itself be synthetic; its simulations stay part of the result.
-            fontSimulations |= glyphTypeface.FontSimulations;
+            fontSimulations |= GetRetainedSimulations(glyphTypeface, style, weight);
 
             // A synthetic for this key may already be cached under the source family, reached
             // through another of its names or by another thread.

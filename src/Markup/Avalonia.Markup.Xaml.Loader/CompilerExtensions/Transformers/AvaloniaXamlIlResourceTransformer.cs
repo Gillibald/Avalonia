@@ -69,8 +69,11 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
                 }
                 else
                 {
+                    // On Mono the order of the Add methods can change, so pick Add(key, value) explicitly.
                     var adder = XamlTransformHelpers.FindPossibleAdders(context, types.IResourceDictionary)
-                        .FirstOrDefault() ?? throw new XamlTransformException("No suitable Add method found for IResourceDictionary.", node);
+                        .FirstOrDefault(m => m.Parameters.Count == 2
+                            && m.Parameters[0].Equals(types.XamlIlTypes.Object)
+                            && m.Parameters[1].Equals(types.XamlIlTypes.Object)) ?? throw new XamlTransformException("No suitable Add method found for IResourceDictionary.", node);
                     return (adder, valueNode);
                 }
             }
@@ -85,7 +88,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
                     {
                         if (sharedDirective.Values.Count == 1 && sharedDirective.Values[0] is XamlAstTextNode text)
                         {
-                            if (bool.TryParse(text.Text, out var parseValue))
+                            if (bool.TryParse(text.Text, out value))
                             {
                                 // If the parser succeeds, remove the x:Share directive
                                 co.Children.Remove(sharedDirective);

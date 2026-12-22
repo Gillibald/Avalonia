@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -15,12 +16,8 @@ namespace Avalonia.Headless.UnitTests;
 /// </summary>
 public class ColorEmojiRenderingTests
 {
-#if NUNIT
-    [AvaloniaTest]
-#elif XUNIT
-    [AvaloniaFact]
-#endif
-    public void Color_Emoji_Ink_Is_Not_Clipped_By_The_Text_Block()
+    [Fact]
+    public Task Color_Emoji_Ink_Is_Not_Clipped_By_The_Text_Block() => TestSession.Run(() =>
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -67,7 +64,7 @@ public class ColorEmojiRenderingTests
 
         var frame = window.CaptureRenderedFrame();
 
-        AssertHelper.NotNull(frame);
+        Assert.NotNull(frame);
 
         if (Environment.GetEnvironmentVariable("COLOR_GLYPH_DIAG_DIR") is { Length: > 0 } dir)
         {
@@ -87,16 +84,16 @@ public class ColorEmojiRenderingTests
                 (int)Math.Round(topLeft.X), (int)Math.Round(topLeft.X + blocks[i].Bounds.Width),
                 blockTop - 6, blockBottom);
 
-            AssertHelper.True(inkTop.HasValue, $"em {sizes[i]}: no ink found in the block band");
+            Assert.True(inkTop.HasValue, $"em {sizes[i]}: no ink found in the block band");
 
             // The emoji's topmost ink sits well below the line top when the line box uses the
             // font's clipping metrics; ink at (or above) the block edge means it was cropped.
             var margin = inkTop!.Value - blockTop;
 
-            AssertHelper.True(margin >= 2,
+            Assert.True(margin >= 2,
                 $"em {sizes[i]}: ink top is {margin}px from the TextBlock top — clipped by the line box");
         }
-    }
+    });
 
     private static int? FindInkTop(Platform.ILockedFramebuffer locked, PixelSize size,
         int x0, int x1, int y0, int y1)

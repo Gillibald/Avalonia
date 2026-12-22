@@ -14,11 +14,19 @@ namespace Avalonia.Media.Fonts
     /// index zero. Multiple faces (and synthetic clones) share the same underlying file bytes
     /// through a reference-counted <see cref="SharedFontData"/>.
     /// </summary>
-    internal sealed class SfntFace : IFontMemory
+    internal sealed class SfntFace : ISharedFontMemory
     {
         private const uint TtcfTag = 0x74746366; // 'ttcf'
         private const uint HeadTag = 0x68656164; // 'head'
+        private const int CollectionHeaderSize = 12;
         private const int TableDirectoryHeaderSize = 12;
+
+        /// <summary>
+        /// The most faces read from one collection. No real font reaches it; it keeps a damaged header
+        /// from creating faces without limit.
+        /// </summary>
+        internal const int MaxFaceCount = 4096;
+
         private const int TableRecordSize = 16;
 
         private readonly SharedFontData _data;
@@ -145,7 +153,8 @@ namespace Avalonia.Media.Fonts
                 var span = data.Memory.Span;
                 // A damaged header cannot claim more faces than it has room for offsets.
                 var faceCount = span.Length >= 12 && BinaryPrimitives.ReadUInt32BigEndian(span) == TtcfTag
-                    ? Math.Min(BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8, 4)), (uint)(span.Length - 12) / 4)
+                    ? Math.Min(BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8, 4)),
+                        Math.Min((uint)(span.Length - 12) / 4, MaxFaceCount))
                     : 1;
 
                 for (var i = 0; i < faceCount; i++)
@@ -281,6 +290,26 @@ namespace Avalonia.Media.Fonts
                 return true;
             }
 
+            // Another thread can dispose the last face over the data during the lookup.
+            if (!_data.TryAddRef())
+            {
+                return false;
+            }
+
+            try
+            {
+                return TryFindTable(tag, out table);
+            }
+            finally
+            {
+                _data.Release();
+            }
+        }
+
+        private bool TryFindTable(OpenTypeTag tag, out ReadOnlyMemory<byte> table)
+        {
+            table = default;
+
             var memory = _data.Memory;
             var span = memory.Span;
             var numTables = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(_directoryOffset + 4, 2));
@@ -339,6 +368,44 @@ namespace Avalonia.Media.Fonts
         }
 
         /// <summary>
+        /// Maps the font file of this face once more, with this face as the first of its collection, for
+        /// consumers that load only the first face. Only the changed page takes memory of its own, and
+        /// neither the file nor other views of it change.
+        /// </summary>
+        /// <param name="memory">The mapped font file, owned by the caller, if the operation succeeds.</param>
+        /// <returns><see langword="true"/> if the file could be mapped; <see langword="false"/> if the face
+        /// was not loaded from a mapped file or the platform cannot map it this way.</returns>
+        internal bool TryMapAsFirstFace([NotNullWhen(true)] out FontFileMemory? memory)
+        {
+            memory = null;
+
+            // Another thread can dispose the last face over the data while it is mapped.
+            if (Volatile.Read(ref _disposed) != 0 || !_data.TryAddRef())
+            {
+                return false;
+            }
+
+            try
+            {
+                if (_data.Owner is not FontFileMemory file ||
+                    BinaryPrimitives.ReadUInt32BigEndian(_data.Memory.Span) != TtcfTag ||
+                    !file.TryMapPrivate(out memory))
+                {
+                    return false;
+                }
+
+                // The header of a collection lists the offsets of its faces' table directories.
+                BinaryPrimitives.WriteUInt32BigEndian(memory.GetSpan().Slice(CollectionHeaderSize), (uint)_directoryOffset);
+
+                return true;
+            }
+            finally
+            {
+                _data.Release();
+            }
+        }
+
+        /// <summary>
         /// Writes this face as a standalone font file: its own table directory followed by its
         /// tables, for consumers that load only the first face of a collection.
         /// </summary>
@@ -348,10 +415,25 @@ namespace Avalonia.Media.Fonts
         {
             data = null;
 
-            if (Volatile.Read(ref _disposed) != 0)
+            // Another thread can dispose the last face over the data while it is copied.
+            if (Volatile.Read(ref _disposed) != 0 || !_data.TryAddRef())
             {
                 return false;
             }
+
+            try
+            {
+                return TryWriteStandaloneFontData(out data);
+            }
+            finally
+            {
+                _data.Release();
+            }
+        }
+
+        private bool TryWriteStandaloneFontData([NotNullWhen(true)] out byte[]? data)
+        {
+            data = null;
 
             var span = _data.Memory.Span;
             var numTables = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(_directoryOffset + 4, 2));
@@ -452,6 +534,8 @@ namespace Avalonia.Media.Fonts
 
             return sum;
         }
+
+        IFontMemory ISharedFontMemory.Share() => Clone();
 
         /// <summary>
         /// Creates another view of the same face sharing the same underlying file bytes. Used to

@@ -13,9 +13,17 @@ namespace Avalonia.Skia
     /// </summary>
     internal class SkiaTypeface : IPlatformTypeface
     {
-        public SkiaTypeface(SKTypeface typeface)
+        private readonly bool _ownsTypeface;
+
+        /// <param name="typeface">The Skia typeface.</param>
+        /// <param name="ownsTypeface">
+        /// Whether disposing this instance disposes <paramref name="typeface"/>. SkiaSharp hands out one
+        /// wrapper per native typeface, so one the platform matched can be in use elsewhere.
+        /// </param>
+        public SkiaTypeface(SKTypeface typeface, bool ownsTypeface = true)
         {
             SKTypeface = typeface ?? throw new ArgumentNullException(nameof(typeface));
+            _ownsTypeface = ownsTypeface;
         }
 
         public SKTypeface SKTypeface { get; }
@@ -35,7 +43,10 @@ namespace Avalonia.Skia
 
         public void Dispose()
         {
-            SKTypeface.Dispose();
+            if (_ownsTypeface)
+            {
+                SKTypeface.Dispose();
+            }
         }
     }
 }

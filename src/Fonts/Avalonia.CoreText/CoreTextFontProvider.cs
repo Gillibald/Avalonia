@@ -191,6 +191,15 @@ namespace Avalonia.Media.Fonts
                     match = publicMatch;
                 }
 
+                // CoreText ranks the weight above the slant and answers a heavy italic with an upright
+                // face, even if the family has an italic. A designed italic is better than a slanted
+                // upright face.
+                if (match is not null && style != FontStyle.Normal && match.Style == FontStyle.Normal &&
+                    FindItalic(match.FamilyName, weight, stretch) is { } italic)
+                {
+                    match = italic;
+                }
+
                 if (match is not null && !IsDrawable(match))
                 {
                     match = null;
@@ -202,6 +211,37 @@ namespace Avalonia.Media.Fonts
             {
                 CTNative.CFRelease(descriptor);
             }
+        }
+
+        /// <summary>
+        /// The family's face closest to the request among those designed as italic or oblique. Faces
+        /// that only lean slightly by their slant trait are upright designs and do not count: Marker
+        /// Felt has one, and it is not the italic of the other weight.
+        /// </summary>
+        private SystemFontFace? FindItalic(string familyName, FontWeight weight, FontStretch stretch)
+        {
+            if (!TryGetFamilyFaces(familyName, out var faces))
+            {
+                return null;
+            }
+
+            var italics = new List<SystemFontFace>();
+            var properties = new List<(FontWeight, FontStretch)>();
+
+            foreach (var face in faces)
+            {
+                if (face.Style == FontStyle.Italic || (face.Style == FontStyle.Oblique &&
+                    TryGetStaticFaceProperties(face.FilePath!, face.FaceIndex, out var designed) &&
+                    designed.Style != FontStyle.Normal))
+                {
+                    italics.Add(face);
+                    properties.Add((face.Weight, face.Stretch));
+                }
+            }
+
+            var index = CTMapping.FindClosest(properties, weight, stretch);
+
+            return index < 0 ? null : italics[index];
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
@@ -744,9 +784,75 @@ namespace Avalonia.Media.Fonts
                 return null;
             }
 
+            var filePath = GetFilePath(descriptor);
+
+            if (!string.IsNullOrEmpty(filePath))
+            {
+                return CreateFontFace(descriptor, filePath!);
+            }
+
+            // The descriptors of the system UI font name no file. The one of a font created from them does.
+            var font = CTNative.CTFontCreateWithFontDescriptor(descriptor, 0, IntPtr.Zero);
+
+            if (font == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var resolved = CTNative.CTFontCopyFontDescriptor(font);
+
+            CTNative.CFRelease(font);
+
+            if (resolved == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                filePath = GetFilePath(resolved);
+
+                return string.IsNullOrEmpty(filePath) ? null : CreateFontFace(resolved, filePath!);
+            }
+            finally
+            {
+                CTNative.CFRelease(resolved);
+            }
+        }
+
+        private static string? GetFilePath(IntPtr descriptor)
+        {
+            var cfUrl = CTNative.CTFontDescriptorCopyAttribute(descriptor, CTNative.FontURLAttribute);
+
+            if (cfUrl == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            string? filePath = null;
+            var buffer = stackalloc byte[1024];
+
+            if (CTNative.CFURLGetFileSystemRepresentation(cfUrl, true, buffer, 1024))
+            {
+                var length = 0;
+
+                while (length < 1024 && buffer[length] != 0)
+                {
+                    length++;
+                }
+
+                filePath = System.Text.Encoding.UTF8.GetString(buffer, length);
+            }
+
+            CTNative.CFRelease(cfUrl);
+
+            return filePath;
+        }
+
+        private SystemFontFace? CreateFontFace(IntPtr descriptor, string filePath)
+        {
             string? familyName = null;
             string? postScriptName = null;
-            string? filePath = null;
             var weight = FontWeight.Normal;
             var stretch = FontStretch.Normal;
             var style = FontStyle.Normal;
@@ -769,28 +875,7 @@ namespace Avalonia.Media.Fonts
                 CTNative.CFRelease(cfPostScriptName);
             }
 
-            var cfUrl = CTNative.CTFontDescriptorCopyAttribute(descriptor, CTNative.FontURLAttribute);
-
-            if (cfUrl != IntPtr.Zero)
-            {
-                var buffer = stackalloc byte[1024];
-
-                if (CTNative.CFURLGetFileSystemRepresentation(cfUrl, true, buffer, 1024))
-                {
-                    var length = 0;
-
-                    while (length < 1024 && buffer[length] != 0)
-                    {
-                        length++;
-                    }
-
-                    filePath = System.Text.Encoding.UTF8.GetString(buffer, length);
-                }
-
-                CTNative.CFRelease(cfUrl);
-            }
-
-            if (string.IsNullOrEmpty(familyName) || string.IsNullOrEmpty(filePath))
+            if (string.IsNullOrEmpty(familyName))
             {
                 return null;
             }
@@ -804,32 +889,40 @@ namespace Avalonia.Media.Fonts
                 stretch = CTMapping.WidthToFontStretch(
                     CTNative.GetNumber(cfTraits, CTNative.FontWidthTrait, 0.0));
 
-                if ((CTNative.GetNumber(cfTraits, CTNative.FontSymbolicTrait, 0) & CTNative.TraitItalic) != 0)
-                {
-                    style = FontStyle.Italic;
-                }
+                style = CTMapping.ToFontStyle(
+                    (CTNative.GetNumber(cfTraits, CTNative.FontSymbolicTrait, 0) & CTNative.TraitItalic) != 0,
+                    CTNative.GetNumber(cfTraits, CTNative.FontSlantTrait, 0.0));
 
                 CTNative.CFRelease(cfTraits);
             }
 
             var faceIndex = 0;
 
-            if (postScriptName != null && IsFontCollection(filePath!))
+            if (postScriptName != null && IsFontCollection(filePath))
             {
                 // Unresolvable names fall back to face zero rather than failing the descriptor.
-                SfntNameReader.TryResolveFaceIndex(filePath!, postScriptName, out faceIndex);
+                SfntNameReader.TryResolveFaceIndex(filePath, postScriptName, out faceIndex);
             }
 
-            // A static face reports what its file says, which the font system keys, matches and
-            // simulates by; CoreText's traits disagree for many system faces. A face of a variable
-            // font keeps the traits of the instance CoreText describes.
-            if (TryGetStaticFaceProperties(filePath!, faceIndex, out var designed))
+            // The weight is always CoreText's. Both faces of Bangla MN declare 400 in their files, so by
+            // the file's weight the font system could not tell them apart and would embolden the bold
+            // one. The width and the kind of slant come from the file of a static face, unless only
+            // CoreText knows the face is slanted.
+            if (TryGetStaticFaceProperties(filePath, faceIndex, out var designed))
             {
-                (weight, style, stretch) = designed;
+                stretch = designed.Stretch;
+
+                if (designed.Style != FontStyle.Normal)
+                {
+                    style = designed.Style;
+                }
             }
 
-            return new SystemFontFace(familyName!, style, weight, stretch, filePath!, faceIndex, postScriptName,
-                GetAxisValues(descriptor));
+            var axisValues = GetAxisValues(descriptor);
+
+            return new SystemFontFace(familyName!, style, weight, stretch, filePath, faceIndex, postScriptName,
+                axisValues is null ? null :
+                    new FontVariationSettings(System.Linq.Enumerable.Select(axisValues, x => new FontVariation(x.Key, x.Value))));
         }
 
         /// <summary>

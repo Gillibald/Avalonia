@@ -5,23 +5,21 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Threading;
 using Avalonia.Media.Fonts.Tables.Variation;
+using Avalonia.Media.TextFormatting.Unicode;
 using Avalonia.Platform;
 
 namespace Avalonia.Media.Fonts
 {
     /// <summary>
-    /// System font collection over an <see cref="ISystemFontProvider"/> binding. The provider
-    /// enumerates and matches system fonts as <see cref="SystemFontFace"/> descriptors; the
-    /// collection materializes glyph typefaces through the managed loader, applies the shared
-    /// simulation policy on top of the designed properties, and owns all caching. Enumeration is
-    /// deferred until the first query, so constructing (and registering) the collection does no
-    /// native work.
+    /// System font collection over an <see cref="ISystemFontProvider"/>. The provider enumerates and
+    /// matches system fonts as <see cref="SystemFontFace"/> descriptors; the collection loads the
+    /// faces, simulates the styles they lack and caches the answers. Families are enumerated on the
+    /// first query, so registering the collection does no native work.
     /// </summary>
     /// <remarks>
-    /// Every face of a font is parsed once: descriptors of the same font identity (the file path,
-    /// or the identity a path-less descriptor supplies) and face index share one root glyph
-    /// typeface, a named instance is a variation of that root, and a simulated face is a
-    /// simulated variant of the face it simulates.
+    /// An answer depends on the request alone, never on the faces earlier requests loaded. Every face
+    /// of a font file is parsed once: a named instance is a variation of that root typeface, and a
+    /// simulated face is a variant of the face it simulates.
     /// </remarks>
     internal class SystemFontCollection : FontCollectionBase
     {
@@ -31,13 +29,21 @@ namespace Avalonia.Media.Fonts
         private volatile bool _familiesInitialized;
         private volatile bool _defaultResolved;
         private FontFamily? _defaultFontFamily;
+        private SystemFontFace? _defaultFace;
 
-        // One root per font identity and face index. Lazy guarantees a single load per face under
-        // concurrent first requests, so no racing thread maps and parses the same font again.
-        private readonly ConcurrentDictionary<(object Identity, int FaceIndex), FontFileFace> _fileFaces = new();
+        // The family cache of the base holds the answers to requests. These hold the faces the answers
+        // come from. Lazy loads each file face once, also when several threads ask for it first.
+        private readonly ConcurrentDictionary<(object Source, int FaceIndex), Lazy<GlyphTypeface?>> _roots = new();
+        private readonly ConcurrentDictionary<FontFaceId, GlyphTypeface> _faces = new();
 
-        // Roots of descriptors without an identity, which cannot be shared between descriptors.
-        private readonly ConcurrentBag<GlyphTypeface> _unsharedRoots = new();
+        private readonly CharacterMatchCache _characterMatches = new();
+
+        // One font family for all character matches of a name.
+        private readonly ConcurrentDictionary<string, FontFamily> _matchedFamilies = new();
+
+        // Platforms match characters with fonts they do not list as a family. These are found under the
+        // name and properties the match was returned with, if the provider does not know the name.
+        private readonly ConcurrentDictionary<(string FamilyName, FontCollectionKey Key), GlyphTypeface> _matchedFaces = new();
 
         public SystemFontCollection(Uri key, ISystemFontProvider provider)
         {
@@ -46,6 +52,10 @@ namespace Avalonia.Media.Fonts
         }
 
         public override Uri Key => _key;
+
+        // The provider lists the families of a font's instances itself. Deriving them from loaded faces
+        // would make a family appear once an unrelated request loads its font.
+        internal override bool RegistersInstanceFamilies => false;
 
         private protected override void EnsureFamilies()
         {
@@ -75,50 +85,26 @@ namespace Avalonia.Media.Fonts
 
         public override bool TryGetDefaultFontFamily([NotNullWhen(true)] out FontFamily? fontFamily)
         {
+            if (!_defaultResolved)
+            {
+                lock (_familiesLock)
+                {
+                    if (!_defaultResolved)
+                    {
+                        if (_provider.TryGetDefaultFontFace(out var face))
+                        {
+                            _defaultFace = face;
+                            _defaultFontFamily = new FontFamily(face.FamilyName);
+                        }
+
+                        _defaultResolved = true;
+                    }
+                }
+            }
+
             fontFamily = _defaultFontFamily;
 
-            if (fontFamily != null)
-            {
-                return true;
-            }
-
-            if (_defaultResolved)
-            {
-                return false;
-            }
-
-            lock (_familiesLock)
-            {
-                if (_defaultFontFamily is { } existing)
-                {
-                    fontFamily = existing;
-
-                    return true;
-                }
-
-                if (_defaultResolved)
-                {
-                    return false;
-                }
-
-                if (!_provider.TryGetDefaultFontFace(out var face))
-                {
-                    _defaultResolved = true;
-
-                    return false;
-                }
-
-                // Pin the descriptor: load the face and register it in the cache up front, so
-                // lookups by the default family name resolve through the cache even when the name
-                // is a private one the provider would not serve through TryMatchFamily (the macOS
-                // ".AppleSystemUIFont" case).
-                ResolveAndRegister(face, null);
-
-                fontFamily = _defaultFontFamily = new FontFamily(face.FamilyName);
-                _defaultResolved = true;
-
-                return true;
-            }
+            return fontFamily is not null;
         }
 
         public override bool TryGetGlyphTypeface(string familyName, FontStyle style, FontWeight weight,
@@ -126,63 +112,84 @@ namespace Avalonia.Media.Fonts
         {
             EnsureFamilies();
 
-            var typeface = new Typeface(familyName, style, weight, stretch).Normalize(out familyName);
-            var key = typeface.ToFontCollectionKey();
-
-            // Find an exact match first
-            if (TryGetGlyphTypeface(familyName, key, allowNearestMatch: false, out glyphTypeface))
+            if (TryMatchFamily(familyName, style, weight, stretch, out glyphTypeface))
             {
                 return true;
             }
 
-            // A negative entry records that neither the provider nor the family's faces could
-            // answer the key.
+            var key = new FontCollectionKey(style, weight, stretch);
+
+            if (_matchedFaces.TryGetValue((familyName, key), out glyphTypeface))
+            {
+                return true;
+            }
+
+            // The platform can name its default font with a private name it does not match families by.
+            if (TryGetDefaultFontFamily(out _) && _defaultFace is { } defaultFace &&
+                string.Equals(defaultFace.FamilyName, familyName, StringComparison.OrdinalIgnoreCase) &&
+                TryGetOrAddFace(defaultFace, key, out glyphTypeface))
+            {
+                _matchedFaces.TryAdd((familyName, key), glyphTypeface);
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Gets the glyph typeface of the family with the given name, which can end in style words.
+        /// </summary>
+        private bool TryMatchFamily(string familyName, FontStyle style, FontWeight weight,
+            FontStretch stretch, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        {
+            var typeface = new Typeface(familyName, style, weight, stretch).Normalize(out var normalizedFamilyName);
+
+            // Style words can be part of a family's own name: DIN Condensed is not a condensed face of a
+            // family DIN. The platform knows its families, so they only select a face when it has no
+            // family of the full name.
+            if (normalizedFamilyName.Length != familyName.TrimEnd().Length &&
+                TryGetFamilyGlyphTypeface(familyName, new FontCollectionKey(style, weight, stretch), out glyphTypeface))
+            {
+                return true;
+            }
+
+            return TryGetFamilyGlyphTypeface(normalizedFamilyName,
+                new FontCollectionKey(typeface.Style, typeface.Weight, typeface.Stretch), out glyphTypeface);
+        }
+
+        /// <summary>
+        /// Gets the glyph typeface of the family with exactly the given name that matches the request.
+        /// </summary>
+        private bool TryGetFamilyGlyphTypeface(string familyName, FontCollectionKey key,
+            [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        {
             if (_glyphTypefaceCache.TryGetValue(familyName, out var glyphTypefaces) &&
                 glyphTypefaces.TryGetValue(key, out glyphTypeface))
             {
                 return glyphTypeface != null;
             }
 
-            // A family the STAT table of a loaded variable face derives is answered by that face
-            // without asking the provider when a position of it has the requested style. A style
-            // the face reaches only by simulation falls through, so a real face the provider
-            // offers, such as an italic in another file, still wins.
-            if (TryGetInstanceFamilyFaces(familyName, out var instanceFaces))
+            if (!_provider.TryMatchFamily(familyName, key.Style, key.Weight, key.Stretch, out var face))
             {
-                foreach (var instanceFace in instanceFaces)
-                {
-                    var varied = instanceFace.WithVariation(GetStylePosition(instanceFace, key));
+                TryAddGlyphTypeface(familyName, key, null);
 
-                    if (varied.ToFontCollectionKey().StyleEquals(key))
-                    {
-                        TryAddGlyphTypeface(familyName, key, varied);
+                glyphTypeface = null;
 
-                        glyphTypeface = varied;
-
-                        return true;
-                    }
-                }
+                return false;
             }
 
-            // The platform's pick joins the family's cached faces as one more candidate instead of
-            // answering alone: a real face it offers beats a simulation of a cached one, and the
-            // named instances and axes of the family's variable faces are matched before anything
-            // is simulated.
-            var matched = _provider.TryMatchFamily(familyName, style, weight, stretch, out var face) &&
-                          ResolveAndRegister(face, familyName) is not null;
-
-            // A family the provider does not know is answered only by faces already registered
-            // under its name, such as the pinned default face.
-            if ((matched || _glyphTypefaceCache.ContainsKey(familyName)) &&
-                TryGetGlyphTypeface(familyName, key, allowNearestMatch: true, out glyphTypeface))
+            if (!TryGetOrAddFace(face, key, out glyphTypeface))
             {
-                return true;
+                return false;
             }
 
-            //Add null to cache to avoid future calls
-            TryAddGlyphTypeface(familyName, key, null);
+            // Only the requested name and properties get the answer. The names inside the font file and
+            // the platform's own name for the family are requests the provider can answer with another
+            // face.
+            TryAddGlyphTypeface(familyName, key, glyphTypeface);
 
-            return false;
+            return true;
         }
 
         public override bool TryGetFamilyTypefaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<Typeface>? familyTypefaces)
@@ -194,13 +201,12 @@ namespace Avalonia.Media.Fonts
                 return false;
             }
 
+            var fontFamily = new FontFamily(Key + "#" + familyName);
             var typefaces = new Typeface[faces.Count];
 
             for (var i = 0; i < faces.Count; i++)
             {
-                var face = faces[i];
-
-                typefaces[i] = new Typeface(new FontFamily(Key + "#" + face.FamilyName), face.Style, face.Weight, face.Stretch);
+                typefaces[i] = new Typeface(fontFamily, faces[i].Style, faces[i].Weight, faces[i].Stretch);
             }
 
             familyTypefaces = typefaces;
@@ -208,284 +214,220 @@ namespace Avalonia.Media.Fonts
             return true;
         }
 
-        protected override bool TryMatchCharacterFromPlatform(
-            int codepoint,
-            FontCollectionKey key,
-            string? familyName,
-            CultureInfo? culture,
-            [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        internal override bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
+            string? familyName, CultureInfo? culture, Script shapingScript, bool emojiPresentation,
+            out Typeface match, out GlyphTypeface? glyphTypeface)
         {
-            glyphTypeface = null;
+            if (familyName == FontFamily.DefaultFontFamilyName)
+            {
+                familyName = null;
+            }
 
-            if (!_provider.TryMatchCharacter(codepoint, key.Style, key.Weight, key.Stretch, familyName, culture, out var face))
+            // Providers use the current culture when there is none.
+            var key = new CharacterMatchCache.Key(codepoint, new FontCollectionKey(style, weight, stretch), familyName,
+                (culture ?? CultureInfo.CurrentUICulture).Name, emojiPresentation);
+
+            if (!_characterMatches.TryGet(key, out var characterMatch))
+            {
+                characterMatch = MatchCharacter(key, culture);
+                _characterMatches.Add(key, characterMatch);
+            }
+
+            glyphTypeface = characterMatch.GlyphTypeface;
+
+            if (glyphTypeface is null || !glyphTypeface.CanShapeScript(shapingScript))
+            {
+                match = default;
+                glyphTypeface = null;
+
+                return false;
+            }
+
+            match = new Typeface(characterMatch.FontFamily!, style, weight, stretch);
+
+            return true;
+        }
+
+        /// <summary>
+        /// Finds the face for a character: that of the requested family if it has the character, otherwise
+        /// the one the provider picks. Loaded faces are not searched, because the result would depend on
+        /// what was used before.
+        /// </summary>
+        private CharacterMatchCache.Match MatchCharacter(in CharacterMatchCache.Key key, CultureInfo? culture)
+        {
+            if (!string.IsNullOrEmpty(key.FamilyName) &&
+                TryMatchFamily(key.FamilyName, key.Properties.Style, key.Properties.Weight, key.Properties.Stretch,
+                    out var glyphTypeface) &&
+                glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: true))
+            {
+                return new CharacterMatchCache.Match(GetMatchedFamily(key.FamilyName), glyphTypeface);
+            }
+
+            // A platform matches a character in its default presentation, so a text-default character asked
+            // for as emoji (U+2600 with U+FE0F) would get a text face. The emoji font is found through a
+            // character that defaults to emoji.
+            if (key.EmojiPresentation && !new Codepoint((uint)key.Codepoint).HasEmojiPresentation &&
+                TryMatchProviderCharacter(FontFallbackScriptHints.EmojiProbeCodepoint, key, culture, out var emojiMatch))
+            {
+                return emojiMatch;
+            }
+
+            return TryMatchProviderCharacter(key.Codepoint, key, culture, out var match) ? match : default;
+        }
+
+        /// <summary>
+        /// Gets the face the provider picks for <paramref name="codepoint"/>, if it also has the character
+        /// of the request.
+        /// </summary>
+        private bool TryMatchProviderCharacter(int codepoint, in CharacterMatchCache.Key key, CultureInfo? culture,
+            out CharacterMatchCache.Match match)
+        {
+            match = default;
+
+            var properties = key.Properties;
+
+            if (!_provider.TryMatchCharacter(codepoint, properties.Style, properties.Weight, properties.Stretch,
+                    key.FamilyName, culture, out var face))
             {
                 return false;
             }
 
-            // Registered so future lookups can short-circuit through TryMatchCharacter's Tier C
-            // without re-invoking the provider.
-            glyphTypeface = ResolveAndRegister(face, null);
+            // Platforms look for the character first and can return the regular face of a family that has
+            // a bold one. A family can also have a bold face without the character, so it is checked.
+            // A symbol font the text did not ask for must not answer for a letter.
+            if (GetKey(face) != properties && !string.IsNullOrEmpty(face.FamilyName) &&
+                TryGetFamilyGlyphTypeface(face.FamilyName, properties, out var glyphTypeface) &&
+                glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
+            {
+                match = new CharacterMatchCache.Match(GetMatchedFamily(face.FamilyName), glyphTypeface);
 
-            return glyphTypeface != null;
+                return true;
+            }
+
+            if (!TryGetOrAddFace(face, properties, out glyphTypeface) ||
+                !glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
+            {
+                return false;
+            }
+
+            var familyName = string.IsNullOrEmpty(face.FamilyName) ? glyphTypeface.FamilyName : face.FamilyName;
+
+            _matchedFaces.TryAdd((familyName, properties), glyphTypeface);
+
+            match = new CharacterMatchCache.Match(GetMatchedFamily(familyName), glyphTypeface);
+
+            return true;
         }
 
-        protected override void Dispose(bool disposing)
+        private FontFamily GetMatchedFamily(string familyName)
         {
-            base.Dispose(disposing);
-
-            // Roots own the variations and variants the cache holds; disposing a face twice is a no-op.
-            foreach (var fileFace in _fileFaces.Values)
+            if (_matchedFamilies.TryGetValue(familyName, out var fontFamily))
             {
-                fileFace.Dispose();
+                return fontFamily;
             }
 
-            foreach (var root in _unsharedRoots)
-            {
-                root.Dispose();
-            }
-
-            // The collection owns its provider.
-            _provider.Dispose();
+            return _matchedFamilies.GetOrAdd(familyName, new FontFamily(null, Key.AbsoluteUri + "#" + familyName));
         }
+
+        private static FontCollectionKey GetKey(SystemFontFace face) => new(face.Style, face.Weight, face.Stretch);
 
         /// <summary>
-        /// Materializes <paramref name="face"/> and registers it under its style key: under the
-        /// provider's family name and the requested family name. The root of its font file face
-        /// is registered under the root's own names.
+        /// Gets the glyph typeface of a face the provider matched for the requested key. A variable face
+        /// moves along its axes towards the key, and a style the face still lacks is simulated.
         /// </summary>
+        private bool TryGetOrAddFace(SystemFontFace face, FontCollectionKey requestedKey,
+            [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        {
+            if (!TryGetOrAddFace(face, out glyphTypeface))
+            {
+                return false;
+            }
+
+            var faceKey = GetKey(face);
+
+            if (faceKey == requestedKey)
+            {
+                return true;
+            }
+
+            // The axes only say where the requested weight lies if they agree with the provider about the
+            // weight of the matched face: Apple's Skia font has a wght axis from 0.48 to 3.2.
+            if (glyphTypeface.VariationAxes.Count > 0 && glyphTypeface.ToFontCollectionKey().StyleEquals(faceKey))
+            {
+                glyphTypeface = ResolveFromFace(glyphTypeface, requestedKey);
+            }
+            else if (glyphTypeface.VariationAxes.Count > 0)
+            {
+                glyphTypeface = glyphTypeface.WithSimulations(GetFontSimulations(requestedKey.Style,
+                    requestedKey.Weight, faceKey.Style, faceKey.Weight));
+            }
+            else if (TryCreateSyntheticGlyphTypeface(glyphTypeface, requestedKey.Style, requestedKey.Weight,
+                         requestedKey.Stretch, out var synthetic))
+            {
+                glyphTypeface = synthetic;
+            }
+
+            return true;
+        }
+
         /// <remarks>
-        /// A face at another position than the root's belongs to the provider's family, not to
-        /// the root's: the instances of one file carry the root's names, so faces of different
-        /// optical sizes would collide on one key there. Registering the root also registers the
-        /// families its STAT table derives, which are the families the provider reports for the
-        /// instances (DirectWrite's "Segoe UI Variable Display"), so both names reach one bucket
-        /// holding faces of one root.
+        /// The variant is cached on its source face, so nothing is added to the family cache, where it
+        /// would answer requests for the names inside the font file.
         /// </remarks>
-        /// <returns>
-        /// The face's glyph typeface, or the one registered first under the provider's family
-        /// name and the face's key; <see langword="null"/> when the face cannot be loaded.
-        /// </returns>
-        private GlyphTypeface? ResolveAndRegister(SystemFontFace face, string? requestedFamilyName)
+        public override bool TryCreateSyntheticGlyphTypeface(GlyphTypeface glyphTypeface, FontStyle style,
+            FontWeight weight, FontStretch stretch, [NotNullWhen(true)] out GlyphTypeface? syntheticGlyphTypeface)
         {
-            if (!TryResolveFace(face, out var glyphTypeface, out var root, out var fileFace))
+            var fontSimulations = GetFontSimulations(style, weight, glyphTypeface.Style, glyphTypeface.Weight);
+
+            if (fontSimulations == FontSimulations.None)
             {
-                return null;
+                syntheticGlyphTypeface = null;
+
+                return false;
             }
 
-            var key = new FontCollectionKey(glyphTypeface.Style, glyphTypeface.Weight, glyphTypeface.Stretch);
+            syntheticGlyphTypeface = glyphTypeface.WithSimulations(fontSimulations |
+                GetRetainedSimulations(glyphTypeface, style, weight));
 
-            var added = TryAddGlyphTypeface(face.FamilyName, key, glyphTypeface);
-
-            if (requestedFamilyName != null &&
-                !string.Equals(requestedFamilyName, face.FamilyName, StringComparison.OrdinalIgnoreCase))
-            {
-                added |= TryAddGlyphTypeface(requestedFamilyName, key, glyphTypeface);
-            }
-
-            if (fileFace is not null)
-            {
-                fileFace.EnsureRootRegistered(this);
-
-                return glyphTypeface;
-            }
-
-            // A face without an identity is loaded per request. Of concurrent first loads, only
-            // the one registered under the family names keeps its root: registering a loser's
-            // root under the root's own names would keep two typefaces of one face, and their font
-            // data, alive for the life of the collection.
-            if (added)
-            {
-                TryAddGlyphTypeface(root, root.ToFontCollectionKey());
-
-                _unsharedRoots.Add(root);
-
-                return glyphTypeface;
-            }
-
-            // Another thread registered the face first; nothing references this load.
-            root.Dispose();
-
-            return _glyphTypefaceCache.TryGetValue(face.FamilyName, out var glyphTypefaces) &&
-                   glyphTypefaces.TryGetValue(key, out var existing)
-                ? existing
-                : null;
+            return true;
         }
 
         /// <summary>
-        /// Resolves a descriptor to the root glyph typeface of its font file face, moved to the
-        /// named instance the descriptor describes.
+        /// Gets the glyph typeface of a face the provider described, at the instance it described.
         /// </summary>
-        /// <param name="face">The descriptor.</param>
-        /// <param name="glyphTypeface">The glyph typeface of the descriptor.</param>
-        /// <param name="root">The root glyph typeface <paramref name="glyphTypeface"/> is a variation of.</param>
-        /// <param name="fileFace">
-        /// The font file face that owns <paramref name="root"/>; <see langword="null"/> for a
-        /// descriptor without an identity, whose root the caller owns.
-        /// </param>
-        private bool TryResolveFace(SystemFontFace face, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface,
-            [NotNullWhen(true)] out GlyphTypeface? root, out FontFileFace? fileFace)
+        private bool TryGetOrAddFace(SystemFontFace face, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
-            glyphTypeface = null;
-            fileFace = null;
+            var id = face.Id;
 
-            if (face.Identity is { } identity)
+            if (_faces.TryGetValue(id, out glyphTypeface))
             {
-                fileFace = _fileFaces.GetOrAdd((identity, face.FaceIndex), static (_, f) => new FontFileFace(f), face);
-                root = fileFace.Root;
+                return true;
             }
-            else
-            {
-                root = TryCreateGlyphTypeface(face);
-            }
+
+            var root = _roots.GetOrAdd((id.Source, id.FaceIndex),
+                static (_, f) => new Lazy<GlyphTypeface?>(() => LoadRoot(f), LazyThreadSafetyMode.ExecutionAndPublication),
+                face).Value;
 
             if (root is null)
             {
                 return false;
             }
 
-            glyphTypeface = root.VariationAxes.Count == 0
-                ? root
-                : root.WithVariation(GetInstancePosition(root, fileFace, face));
+            glyphTypeface = _faces.GetOrAdd(id, face.VariationSettings is { } settings
+                ? root.WithVariations(settings)
+                : root.WithVariation(root.GetPlatformInstancePosition()));
 
             return true;
         }
 
-        /// <summary>
-        /// Gets the position of the named instance a descriptor describes: the axis values the
-        /// provider reports, or else the instance derived from the font. The derivation mirrors
-        /// the WWS family model: the family name, matched against the STAT-composed family names,
-        /// selects the non-style axes (optical size, custom axes), and the designed properties
-        /// select a named instance at those axes, or else the weight, width and slope axis values.
-        /// </summary>
-        private NormalizedVariationPosition GetInstancePosition(GlyphTypeface root, FontFileFace? fileFace,
-            SystemFontFace face)
-        {
-            if (face.AxisValues is { Count: > 0 } axisValues)
-            {
-                var settings = new List<FontVariation>(axisValues.Count);
-
-                foreach (var axisValue in axisValues)
-                {
-                    settings.Add(new FontVariation(axisValue.Key, axisValue.Value));
-                }
-
-                return root.CreateNormalizedPosition(new FontVariationSettings(settings), default(NormalizedVariationPosition));
-            }
-
-            var familyPosition = fileFace is not null
-                ? fileFace.GetFamilyPosition(face.FamilyName)
-                : GetFamilyPosition(root, face.FamilyName);
-
-            var key = new FontCollectionKey(face.Style, face.Weight, face.Stretch);
-
-            return GetStylePosition(root.WithVariation(familyPosition), key);
-        }
-
-        /// <summary>
-        /// Gets the position of the non-style axes at which the STAT-composed family name of a
-        /// variable font equals <paramref name="familyName"/>, or the default position when no
-        /// candidate composes that name. Candidates are the default instance, the named instances
-        /// and the values STAT names on those axes.
-        /// </summary>
-        private static NormalizedVariationPosition GetFamilyPosition(GlyphTypeface root, string familyName)
-        {
-            foreach (var candidate in GetFamilyCandidates(root))
-            {
-                if (root.TryGetInstanceNames(candidate, out var names) &&
-                    string.Equals(names.FamilyName, familyName, StringComparison.OrdinalIgnoreCase))
-                {
-                    var settings = new List<FontVariation>(candidate.Count);
-
-                    foreach (var value in candidate)
-                    {
-                        settings.Add(new FontVariation(value.Key, value.Value));
-                    }
-
-                    return root.CreateNormalizedPosition(new FontVariationSettings(settings), default(NormalizedVariationPosition));
-                }
-            }
-
-            return default;
-        }
-
-        private static IEnumerable<IReadOnlyDictionary<OpenTypeTag, float>> GetFamilyCandidates(GlyphTypeface root)
-        {
-            var axes = root.VariationAxes;
-
-            // Every axis at its default.
-            yield return new Dictionary<OpenTypeTag, float>();
-
-            foreach (var instance in root.NamedInstances)
-            {
-                var candidate = new Dictionary<OpenTypeTag, float>();
-
-                foreach (var coordinate in instance.Coordinates)
-                {
-                    if (!IsStyleAxis(coordinate.Key))
-                    {
-                        candidate[coordinate.Key] = coordinate.Value;
-                    }
-                }
-
-                yield return candidate;
-            }
-
-            if (root.StatTable is not { } stat)
-            {
-                yield break;
-            }
-
-            foreach (var axisValue in stat.AxisValues)
-            {
-                if (axisValue.IsOlderSiblingFontAttribute)
-                {
-                    continue;
-                }
-
-                var candidate = new Dictionary<OpenTypeTag, float>();
-
-                foreach (var record in axisValue.Records)
-                {
-                    var tag = stat.DesignAxes[record.AxisIndex].Tag;
-
-                    if (!IsStyleAxis(tag) && HasAxis(axes, tag))
-                    {
-                        candidate[tag] = record.Value;
-                    }
-                }
-
-                if (candidate.Count > 0)
-                {
-                    yield return candidate;
-                }
-            }
-        }
-
-        private static bool HasAxis(IReadOnlyList<FontVariationAxis> axes, OpenTypeTag tag)
-        {
-            foreach (var axis in axes)
-            {
-                if (axis.Tag == tag)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool IsStyleAxis(OpenTypeTag tag)
-            => tag == FvarAxisTags.Weight || tag == FvarAxisTags.Width ||
-               tag == FvarAxisTags.Italic || tag == FvarAxisTags.Slant;
-
-        private static GlyphTypeface? TryCreateGlyphTypeface(SystemFontFace face)
+        private static GlyphTypeface? LoadRoot(SystemFontFace face)
         {
             if (!face.TryOpenFontMemory(out var fontMemory))
             {
                 return null;
             }
 
-            var glyphTypeface = GlyphTypeface.TryCreate(fontMemory);
+            var glyphTypeface = GlyphTypeface.TryCreate(fontMemory, face.Style, face.Weight);
 
             if (glyphTypeface is null)
             {
@@ -495,63 +437,20 @@ namespace Avalonia.Media.Fonts
             return glyphTypeface;
         }
 
-        /// <summary>
-        /// The root glyph typeface of one face of a font, loaded on first use, and the
-        /// family positions derived for the family names its descriptors carry.
-        /// </summary>
-        private sealed class FontFileFace
+        protected override void Dispose(bool disposing)
         {
-            private readonly Lazy<GlyphTypeface?> _root;
-            private readonly ConcurrentDictionary<string, NormalizedVariationPosition> _familyPositions =
-                new(StringComparer.OrdinalIgnoreCase);
-            private readonly object _registrationLock = new();
-            private volatile bool _rootRegistered;
+            base.Dispose(disposing);
 
-            public FontFileFace(SystemFontFace face)
+            // Roots own the variations and simulated variants handed out from them.
+            foreach (var root in _roots.Values)
             {
-                _root = new Lazy<GlyphTypeface?>(() => TryCreateGlyphTypeface(face),
-                    LazyThreadSafetyMode.ExecutionAndPublication);
-            }
-
-            public GlyphTypeface? Root => _root.Value;
-
-            /// <summary>
-            /// Registers the root under its own names once, which also registers the families
-            /// its STAT table derives. Deriving them walks the name and STAT tables, so it is
-            /// not repeated for every descriptor of the file face.
-            /// </summary>
-            public void EnsureRootRegistered(SystemFontCollection collection)
-            {
-                if (_rootRegistered)
+                if (root.IsValueCreated)
                 {
-                    return;
-                }
-
-                lock (_registrationLock)
-                {
-                    if (_rootRegistered)
-                    {
-                        return;
-                    }
-
-                    var root = Root!;
-
-                    collection.TryAddGlyphTypeface(root, root.ToFontCollectionKey());
-
-                    _rootRegistered = true;
+                    root.Value?.Dispose();
                 }
             }
 
-            public NormalizedVariationPosition GetFamilyPosition(string familyName)
-                => _familyPositions.GetOrAdd(familyName, static (name, root) => SystemFontCollection.GetFamilyPosition(root, name), Root!);
-
-            public void Dispose()
-            {
-                if (_root.IsValueCreated)
-                {
-                    _root.Value?.Dispose();
-                }
-            }
+            _provider.Dispose();
         }
     }
 }

@@ -321,6 +321,16 @@ namespace Avalonia.Media
         /// <param name="fontSimulations">The font simulations to apply, such as bold or oblique. The default is <see cref="FontSimulations.None"/>.</param>
         /// <exception cref="InvalidOperationException">Thrown if required font tables (e.g., 'maxp') cannot be loaded.</exception>
         public GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations = FontSimulations.None)
+            : this(fontMemory, fontSimulations, FontStyle.Normal, FontWeight.Normal)
+        {
+        }
+
+        /// <param name="fontMemory">The font memory holding the face's OpenType tables.</param>
+        /// <param name="fontSimulations">The font simulations to apply.</param>
+        /// <param name="platformStyle">The style the platform reports for the face as designed.</param>
+        /// <param name="platformWeight">The weight the platform reports for the face as designed.</param>
+        private GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations, FontStyle platformStyle,
+            FontWeight platformWeight)
         {
             _fontMemory = fontMemory ?? throw new ArgumentNullException(nameof(fontMemory));
 
@@ -576,6 +586,21 @@ namespace Avalonia.Media
                 // VVAR is HVAR for vertical text. Loaded the same way; per-call
                 // TryGetVerticalGlyphAdvance pays the same minimal check.
                 VvarTable.TryLoad(this, _fvarTable.Axes.Length, out _vvarTable);
+            }
+
+            // Cooper Black and Lucida Calligraphy are designed bold and slanted without declaring it, which
+            // the platform knows. For a variable font the platform describes one instance, not the font.
+            if (_fvarTable is null)
+            {
+                if (platformWeight >= FontWeight.SemiBold && Weight < FontWeight.SemiBold)
+                {
+                    Weight = platformWeight;
+                }
+
+                if (Style == FontStyle.Normal)
+                {
+                    Style = platformStyle;
+                }
             }
 
             // PostScript outlines: OTF fonts have no glyf table. CFF2 (variable — its vstore needs the
@@ -1048,6 +1073,168 @@ namespace Avalonia.Media
             return false;
         }
 
+        /// <summary>
+        /// Gets the position of the named instance a platform applied inside the typeface it matched this
+        /// face with, or the default position when it applied none or the font data comes from a file.
+        /// </summary>
+        internal NormalizedVariationPosition GetPlatformInstancePosition()
+        {
+            if (_fvarTable is null ||
+                _fontMemory is not IPlatformVariableInstance { MayBeNamedInstance: true } instance)
+            {
+                return default;
+            }
+
+            var index = FindPlatformNamedInstance(instance, RootTypeface.Weight, RootTypeface.Stretch);
+
+            return index < 0 ? default : CreateNormalizedPosition(null, index);
+        }
+
+        /// <summary>
+        /// Finds the named instance a platform applied inside a typeface whose tables describe the
+        /// default instance.
+        /// </summary>
+        /// <remarks>
+        /// An instance the platform names is taken when its advances match what the platform draws.
+        /// Otherwise the candidates are the default instance and the named instances whose weight
+        /// and width match the face the platform reports, and the one whose advances match the
+        /// drawn advances wins, the default instance on a tie. Weight and width alone do not tell
+        /// apart instances that differ on another axis, such as the optical sizes of Segoe UI
+        /// Variable; their advances do. Instances whose advances do not vary between them, such as
+        /// the weights of Bahnschrift, are told apart by weight.
+        /// </remarks>
+        /// <param name="platform">The platform typeface.</param>
+        /// <param name="designWeight">The weight the OS/2 table declares for the default instance.</param>
+        /// <param name="designStretch">The stretch the OS/2 table declares for the default instance.</param>
+        /// <returns>The index of the named instance, or -1 for the default instance.</returns>
+        private int FindPlatformNamedInstance(IPlatformVariableInstance platform, FontWeight designWeight,
+            FontStretch designStretch)
+        {
+            var fvar = _fvarTable!;
+            var instances = fvar.Instances;
+            var hmTable = _hmTable;
+
+            if (instances.IsEmpty || hmTable is null || GlyphCount < 2)
+            {
+                return -1;
+            }
+
+            var sampleCount = Math.Min(GlyphCount - 1, 64);
+            var glyphs = new ushort[sampleCount];
+
+            for (var i = 0; i < sampleCount; i++)
+            {
+                glyphs[i] = (ushort)(i + 1);
+            }
+
+            var drawn = new float[sampleCount];
+            var advances = new ushort[sampleCount];
+            var canMeasure = platform.TryGetGlyphAdvances(glyphs, drawn);
+
+            // The platform's variation of a few glyphs differs from the HVAR advance by more than
+            // delta rounding, so an instance matches with a few glyphs off.
+            var tolerance = sampleCount / 16;
+
+            if (platform.TryGetNamedInstanceIndex(out var named) && (uint)named < (uint)instances.Length &&
+                (!canMeasure || CountMismatches(CreateNormalizedPosition(null, named)) <= tolerance))
+            {
+                return named;
+            }
+
+            if (!canMeasure)
+            {
+                return -1;
+            }
+
+            var weight = platform.InstanceWeight;
+            var stretch = platform.InstanceStretch;
+            var defaultWeight = GetDefaultValue(FvarAxisTags.Weight);
+            var defaultWidth = GetDefaultValue(FvarAxisTags.Width);
+
+            var best = -1;
+            var bestMismatches = int.MaxValue;
+
+            if (IsPlatformFace(defaultWeight, defaultWidth))
+            {
+                bestMismatches = CountMismatches(default);
+            }
+
+            for (var i = 0; i < instances.Length; i++)
+            {
+                var coordinates = instances[i].Coordinates;
+
+                if (!IsPlatformFace(
+                        coordinates.TryGetValue(FvarAxisTags.Weight, out var wght) ? wght : defaultWeight,
+                        coordinates.TryGetValue(FvarAxisTags.Width, out var wdth) ? wdth : defaultWidth))
+                {
+                    continue;
+                }
+
+                var mismatches = CountMismatches(CreateNormalizedPosition(null, i));
+
+                if (mismatches < bestMismatches)
+                {
+                    best = i;
+                    bestMismatches = mismatches;
+                }
+            }
+
+            return bestMismatches <= tolerance ? best : -1;
+
+            float? GetDefaultValue(OpenTypeTag tag)
+            {
+                foreach (var axis in fvar.Axes)
+                {
+                    if (axis.Tag == tag)
+                    {
+                        return axis.DefaultValue;
+                    }
+                }
+
+                return null;
+            }
+
+            bool IsPlatformFace(float? wght, float? wdth)
+                => (wght is { } w ? (FontWeight)Math.Clamp((int)MathF.Round(w), 1, 1000) : designWeight) == weight &&
+                   (wdth is { } d ? GetFontStretch(d) : designStretch) == stretch;
+
+            int CountMismatches(NormalizedVariationPosition position)
+            {
+                float[]? scalers = null;
+
+                if (!position.IsDefault && _hvarTable is not null)
+                {
+                    var axes = fvar.AxisTags;
+                    var coordinates = new float[axes.Length];
+
+                    for (var i = 0; i < axes.Length; i++)
+                    {
+                        position.TryGetCoordinate(axes[i], out coordinates[i]);
+                    }
+
+                    scalers = new float[_hvarTable.Store.RegionCount];
+                    _hvarTable.Store.ComputeRegionScalers(coordinates, scalers);
+                }
+
+                if (!hmTable.TryGetAdvances(glyphs, advances, _hvarTable, scalers))
+                {
+                    return int.MaxValue;
+                }
+
+                var count = 0;
+
+                for (var i = 0; i < sampleCount; i++)
+                {
+                    if (MathF.Abs(advances[i] - drawn[i]) > 1f)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
         private static ushort GetFontDesignEmHeight(HeadTable? headTable)
         {
             var unitsPerEm = headTable?.UnitsPerEm ?? 0;
@@ -1061,10 +1248,20 @@ namespace Avalonia.Media
         }
 
         internal static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontSimulations fontSimulations = FontSimulations.None)
+            => TryCreate(fontMemory, fontSimulations, FontStyle.Normal, FontWeight.Normal);
+
+        /// <summary>
+        /// Creates the glyph typeface of a face whose designed style and weight the platform reports.
+        /// </summary>
+        internal static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontStyle platformStyle, FontWeight platformWeight)
+            => TryCreate(fontMemory, FontSimulations.None, platformStyle, platformWeight);
+
+        private static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontSimulations fontSimulations,
+            FontStyle platformStyle, FontWeight platformWeight)
         {
             try
             {
-                return new GlyphTypeface(fontMemory, fontSimulations);
+                return new GlyphTypeface(fontMemory, fontSimulations, platformStyle, platformWeight);
             }
             catch (Exception ex)
             {
