@@ -782,9 +782,75 @@ namespace Avalonia.Media.Fonts
                 return null;
             }
 
+            var filePath = GetFilePath(descriptor);
+
+            if (!string.IsNullOrEmpty(filePath))
+            {
+                return CreateFontFace(descriptor, filePath!);
+            }
+
+            // The descriptors of the system UI font name no file. The one of a font created from them does.
+            var font = CTNative.CTFontCreateWithFontDescriptor(descriptor, 0, IntPtr.Zero);
+
+            if (font == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var resolved = CTNative.CTFontCopyFontDescriptor(font);
+
+            CTNative.CFRelease(font);
+
+            if (resolved == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                filePath = GetFilePath(resolved);
+
+                return string.IsNullOrEmpty(filePath) ? null : CreateFontFace(resolved, filePath!);
+            }
+            finally
+            {
+                CTNative.CFRelease(resolved);
+            }
+        }
+
+        private static string? GetFilePath(IntPtr descriptor)
+        {
+            var cfUrl = CTNative.CTFontDescriptorCopyAttribute(descriptor, CTNative.FontURLAttribute);
+
+            if (cfUrl == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            string? filePath = null;
+            var buffer = stackalloc byte[1024];
+
+            if (CTNative.CFURLGetFileSystemRepresentation(cfUrl, true, buffer, 1024))
+            {
+                var length = 0;
+
+                while (length < 1024 && buffer[length] != 0)
+                {
+                    length++;
+                }
+
+                filePath = System.Text.Encoding.UTF8.GetString(buffer, length);
+            }
+
+            CTNative.CFRelease(cfUrl);
+
+            return filePath;
+        }
+
+        private SystemFontFace? CreateFontFace(IntPtr descriptor, string filePath)
+        {
             string? familyName = null;
             string? postScriptName = null;
-            string? filePath = null;
             var weight = FontWeight.Normal;
             var stretch = FontStretch.Normal;
             var style = FontStyle.Normal;
@@ -807,28 +873,7 @@ namespace Avalonia.Media.Fonts
                 CTNative.CFRelease(cfPostScriptName);
             }
 
-            var cfUrl = CTNative.CTFontDescriptorCopyAttribute(descriptor, CTNative.FontURLAttribute);
-
-            if (cfUrl != IntPtr.Zero)
-            {
-                var buffer = stackalloc byte[1024];
-
-                if (CTNative.CFURLGetFileSystemRepresentation(cfUrl, true, buffer, 1024))
-                {
-                    var length = 0;
-
-                    while (length < 1024 && buffer[length] != 0)
-                    {
-                        length++;
-                    }
-
-                    filePath = System.Text.Encoding.UTF8.GetString(buffer, length);
-                }
-
-                CTNative.CFRelease(cfUrl);
-            }
-
-            if (string.IsNullOrEmpty(familyName) || string.IsNullOrEmpty(filePath))
+            if (string.IsNullOrEmpty(familyName))
             {
                 return null;
             }
@@ -851,17 +896,17 @@ namespace Avalonia.Media.Fonts
 
             var faceIndex = 0;
 
-            if (postScriptName != null && IsFontCollection(filePath!))
+            if (postScriptName != null && IsFontCollection(filePath))
             {
                 // Unresolvable names fall back to face zero rather than failing the descriptor.
-                SfntNameReader.TryResolveFaceIndex(filePath!, postScriptName, out faceIndex);
+                SfntNameReader.TryResolveFaceIndex(filePath, postScriptName, out faceIndex);
             }
 
             // The weight is always CoreText's. Both faces of Bangla MN declare 400 in their files, so by
             // the file's weight the font system could not tell them apart and would embolden the bold
             // one. The width and the kind of slant come from the file of a static face, unless only
             // CoreText knows the face is slanted.
-            if (TryGetStaticFaceProperties(filePath!, faceIndex, out var designed))
+            if (TryGetStaticFaceProperties(filePath, faceIndex, out var designed))
             {
                 stretch = designed.Stretch;
 
@@ -873,7 +918,7 @@ namespace Avalonia.Media.Fonts
 
             var axisValues = GetAxisValues(descriptor);
 
-            return new SystemFontFace(familyName!, style, weight, stretch, filePath!, faceIndex, postScriptName,
+            return new SystemFontFace(familyName!, style, weight, stretch, filePath, faceIndex, postScriptName,
                 axisValues is null ? null :
                     new FontVariationSettings(System.Linq.Enumerable.Select(axisValues, x => new FontVariation(x.Key, x.Value))));
         }
