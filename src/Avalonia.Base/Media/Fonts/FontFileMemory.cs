@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Threading;
@@ -18,13 +19,13 @@ namespace Avalonia.Media.Fonts
     /// </remarks>
     internal sealed unsafe class FontFileMemory : MemoryManager<byte>
     {
-        private readonly MemoryMappedFile _file;
+        private readonly MemoryMappedFile? _file;
         private readonly MemoryMappedViewAccessor _view;
         private readonly int _length;
         private byte* _ptr;
         private int _pinCount;
 
-        private FontFileMemory(MemoryMappedFile file, MemoryMappedViewAccessor view, byte* ptr, int length)
+        private FontFileMemory(MemoryMappedFile? file, MemoryMappedViewAccessor view, byte* ptr, int length)
         {
             _file = file;
             _view = view;
@@ -106,6 +107,48 @@ namespace Avalonia.Media.Fonts
             }
         }
 
+        /// <summary>
+        /// Attempts to map the file once more, so that the bytes can be changed in memory. A changed page
+        /// takes memory of its own, and neither the file nor other views of it change.
+        /// </summary>
+        /// <param name="memory">The new view, if the operation succeeds. It does not depend on this one.</param>
+        /// <returns><see langword="true"/> if the file could be mapped; otherwise, <see langword="false"/>.</returns>
+        public bool TryMapPrivate([NotNullWhen(true)] out FontFileMemory? memory)
+        {
+            memory = null;
+
+            if (_file is null)
+            {
+                return false;
+            }
+
+            MemoryMappedViewAccessor? view = null;
+
+            try
+            {
+                view = _file.CreateViewAccessor(0, _length, MemoryMappedFileAccess.CopyOnWrite);
+
+                byte* ptr = null;
+
+                view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);
+
+                // A view stays valid after the mapping it was created from is closed.
+                memory = new FontFileMemory(null, view, ptr + view.PointerOffset, _length);
+                view = null;
+
+                return true;
+            }
+            catch (Exception)
+            {
+                // IO errors, and platforms that cannot map a file this way.
+                return false;
+            }
+            finally
+            {
+                view?.Dispose();
+            }
+        }
+
         public override Span<byte> GetSpan()
         {
             var ptr = _ptr;
@@ -158,7 +201,7 @@ namespace Avalonia.Media.Fonts
 
             _view.SafeMemoryMappedViewHandle.ReleasePointer();
             _view.Dispose();
-            _file.Dispose();
+            _file?.Dispose();
         }
     }
 }

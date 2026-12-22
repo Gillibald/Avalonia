@@ -113,8 +113,16 @@ namespace Avalonia.Skia
                 return typeface;
             }
 
-            // On macOS Skia creates a typeface only for the first face of a collection file. A copy of
-            // the face's tables is a font file of its own.
+            // On macOS Skia creates a typeface only for the first face of a collection file, so the face is
+            // made the first in a private view of the file.
+            if (source.TryMapAsFirstFace(out var mapped) &&
+                CreateSKTypeface(mapped.Memory, 0, mapped) is { } mappedTypeface)
+            {
+                return mappedTypeface;
+            }
+
+            // A font that was not loaded from a file is copied. The tables of one face are a font file of
+            // their own.
             if (source.TryCreateStandaloneFontData(out var standalone) &&
                 CreateSKTypeface(standalone, 0, null) is { } standaloneTypeface)
             {

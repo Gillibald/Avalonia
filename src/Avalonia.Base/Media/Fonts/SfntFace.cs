@@ -18,6 +18,7 @@ namespace Avalonia.Media.Fonts
     {
         private const uint TtcfTag = 0x74746366; // 'ttcf'
         private const uint HeadTag = 0x68656164; // 'head'
+        private const int CollectionHeaderSize = 12;
         private const int TableDirectoryHeaderSize = 12;
 
         /// <summary>
@@ -378,7 +379,30 @@ namespace Avalonia.Media.Fonts
         {
             memory = null;
 
-            return false;
+            // Another thread can dispose the last face over the data while it is mapped.
+            if (Volatile.Read(ref _disposed) != 0 || !_data.TryAddRef())
+            {
+                return false;
+            }
+
+            try
+            {
+                if (_data.Owner is not FontFileMemory file ||
+                    BinaryPrimitives.ReadUInt32BigEndian(_data.Memory.Span) != TtcfTag ||
+                    !file.TryMapPrivate(out memory))
+                {
+                    return false;
+                }
+
+                // The header of a collection lists the offsets of its faces' table directories.
+                BinaryPrimitives.WriteUInt32BigEndian(memory.GetSpan().Slice(CollectionHeaderSize), (uint)_directoryOffset);
+
+                return true;
+            }
+            finally
+            {
+                _data.Release();
+            }
         }
 
         /// <summary>
