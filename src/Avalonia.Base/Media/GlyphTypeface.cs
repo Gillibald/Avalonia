@@ -941,7 +941,9 @@ namespace Avalonia.Media
                 return source.Weight;
             }
 
-            var weight = (FontWeight)Math.Clamp((int)MathF.Round(wght), 1, 1000);
+            var weight = source.HasAxisInMultiplesOfNormal(FvarAxisTags.Weight)
+                ? GetNamedInstanceWeight(source, variation)
+                : (FontWeight)Math.Clamp((int)MathF.Round(wght), 1, 1000);
 
             // A bold-simulated source reports Bold whatever its design weight; the emboldened
             // outlines stay at least that heavy at every position.
@@ -980,9 +982,66 @@ namespace Avalonia.Media
 
         private static FontStretch ProjectStretch(GlyphTypeface source, NormalizedVariationPosition variation)
         {
-            return source.TryGetUserAxisValue(variation, FvarAxisTags.Width, out var wdth)
-                ? GetFontStretch(wdth)
-                : source.Stretch;
+            if (!source.TryGetUserAxisValue(variation, FvarAxisTags.Width, out var wdth))
+            {
+                return source.Stretch;
+            }
+
+            return GetFontStretch(source.HasAxisInMultiplesOfNormal(FvarAxisTags.Width) ? wdth * 100f : wdth);
+        }
+
+        /// <summary>
+        /// Gets whether a weight or width axis is in multiples of the normal design, as in Apple's original
+        /// variation fonts, instead of OpenType units: the wght axis of the font Skia runs from 0.48 to 3.2.
+        /// </summary>
+        internal static bool IsInMultiplesOfNormal(FontVariationAxis axis)
+        {
+            // The lightest named weight is 100 and the narrowest named width is 50 percent, so an axis in
+            // OpenType units reaches further than this.
+            const float LowestOpenTypeMaximum = 50f;
+
+            return axis.MaximumValue < LowestOpenTypeMaximum;
+        }
+
+        private bool HasAxisInMultiplesOfNormal(OpenTypeTag tag)
+        {
+            foreach (var axis in _fvarTable!.Axes)
+            {
+                if (axis.Tag == tag)
+                {
+                    return IsInMultiplesOfNormal(axis);
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Gets the weight the name of the named instance at the weight of <paramref name="variation"/>
+        /// states, or the weight of the font when there is no such instance.
+        /// </summary>
+        private static FontWeight GetNamedInstanceWeight(GlyphTypeface source, NormalizedVariationPosition variation)
+        {
+            // Coordinates are quantized to F2Dot14, and platforms report instance values rounded.
+            const float Tolerance = 1f / 1024f;
+
+            var coordinate = variation.GetCoordinateOrDefault(FvarAxisTags.Weight);
+
+            foreach (var instance in source._fvarTable!.Instances)
+            {
+                var position = source.CreateNormalizedPosition(null, instance.Index);
+
+                if (MathF.Abs(position.GetCoordinateOrDefault(FvarAxisTags.Weight) - coordinate) > Tolerance)
+                {
+                    continue;
+                }
+
+                // Style words are read after the family name.
+                return new Typeface(new FontFamily("Family " + instance.Name), FontStyle.Normal, source.Weight)
+                    .Normalize(out _).Weight;
+            }
+
+            return source.Weight;
         }
 
         /// <summary>

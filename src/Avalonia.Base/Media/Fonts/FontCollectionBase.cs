@@ -1864,6 +1864,7 @@ namespace Avalonia.Media.Fonts
             private readonly FontVariationAxis? _width;
             private readonly FontVariationAxis? _italic;
             private readonly FontVariationAxis? _slant;
+            private readonly float _normalWidth = 100f;
 
             public VariableFace(GlyphTypeface typeface)
             {
@@ -1873,11 +1874,16 @@ namespace Avalonia.Media.Fonts
                 {
                     if (axis.Tag == FvarAxisTags.Weight)
                     {
-                        _weight = axis;
+                        // Only the named instances say which weights an axis in multiples of normal has.
+                        if (!GlyphTypeface.IsInMultiplesOfNormal(axis))
+                        {
+                            _weight = axis;
+                        }
                     }
                     else if (axis.Tag == FvarAxisTags.Width)
                     {
                         _width = axis;
+                        _normalWidth = GlyphTypeface.IsInMultiplesOfNormal(axis) ? 1f : 100f;
                     }
                     else if (axis.Tag == FvarAxisTags.Italic)
                     {
@@ -1938,10 +1944,10 @@ namespace Avalonia.Media.Fonts
 
                 if (_width is { } widthAxis)
                 {
-                    var width = Clamp(GlyphTypeface.GetWidthPercentage(key.Stretch), widthAxis);
+                    var width = Clamp(GlyphTypeface.GetWidthPercentage(key.Stretch) / 100f * _normalWidth, widthAxis);
 
                     settings.Add(new FontVariation(widthAxis.Tag, width));
-                    isExact &= GlyphTypeface.GetFontStretch(width) == key.Stretch;
+                    isExact &= GlyphTypeface.GetFontStretch(width / _normalWidth * 100f) == key.Stretch;
                 }
                 else
                 {
