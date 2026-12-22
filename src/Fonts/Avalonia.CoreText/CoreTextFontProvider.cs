@@ -190,6 +190,15 @@ namespace Avalonia.Media.Fonts
                     match = publicMatch;
                 }
 
+                // CoreText ranks the weight above the slant and answers a heavy italic with an upright
+                // face, even if the family has an italic. A designed italic is better than a slanted
+                // upright face.
+                if (match is not null && style != FontStyle.Normal && match.Style == FontStyle.Normal &&
+                    FindItalic(match.FamilyName, weight, stretch) is { } italic)
+                {
+                    match = italic;
+                }
+
                 if (match is not null && !IsDrawable(match))
                 {
                     match = null;
@@ -201,6 +210,37 @@ namespace Avalonia.Media.Fonts
             {
                 CTNative.CFRelease(descriptor);
             }
+        }
+
+        /// <summary>
+        /// The family's face closest to the request among those designed as italic or oblique. Faces
+        /// that only lean slightly by their slant trait are upright designs and do not count: Marker
+        /// Felt has one, and it is not the italic of the other weight.
+        /// </summary>
+        private SystemFontFace? FindItalic(string familyName, FontWeight weight, FontStretch stretch)
+        {
+            if (!TryGetFamilyFaces(familyName, out var faces))
+            {
+                return null;
+            }
+
+            var italics = new List<SystemFontFace>();
+            var properties = new List<(FontWeight, FontStretch)>();
+
+            foreach (var face in faces)
+            {
+                if (face.Style == FontStyle.Italic || (face.Style == FontStyle.Oblique &&
+                    TryGetStaticFaceProperties(face.FilePath!, face.FaceIndex, out var designed) &&
+                    designed.Style != FontStyle.Normal))
+                {
+                    italics.Add(face);
+                    properties.Add((face.Weight, face.Stretch));
+                }
+            }
+
+            var index = CTMapping.FindClosest(properties, weight, stretch);
+
+            return index < 0 ? null : italics[index];
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
@@ -802,10 +842,9 @@ namespace Avalonia.Media.Fonts
                 stretch = CTMapping.WidthToFontStretch(
                     CTNative.GetNumber(cfTraits, CTNative.FontWidthTrait, 0.0));
 
-                if ((CTNative.GetNumber(cfTraits, CTNative.FontSymbolicTrait, 0) & CTNative.TraitItalic) != 0)
-                {
-                    style = FontStyle.Italic;
-                }
+                style = CTMapping.ToFontStyle(
+                    (CTNative.GetNumber(cfTraits, CTNative.FontSymbolicTrait, 0) & CTNative.TraitItalic) != 0,
+                    CTNative.GetNumber(cfTraits, CTNative.FontSlantTrait, 0.0));
 
                 CTNative.CFRelease(cfTraits);
             }

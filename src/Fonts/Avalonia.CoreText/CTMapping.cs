@@ -92,6 +92,51 @@ namespace Avalonia.Media.Fonts
         }
 
         /// <summary>
+        /// Gets the style of a face from its italic trait and its slant trait, which is the slant angle
+        /// divided by 180 degrees. Script faces such as Trattatello lean without being marked italic.
+        /// </summary>
+        public static FontStyle ToFontStyle(bool isItalic, double slantTrait)
+        {
+            // One degree, so rounding in the trait does not turn an upright face into a slanted one.
+            const double minimumSlant = 1 / 180.0;
+
+            if (isItalic)
+            {
+                return FontStyle.Italic;
+            }
+
+            return slantTrait >= minimumSlant ? FontStyle.Oblique : FontStyle.Normal;
+        }
+
+        /// <summary>
+        /// Gets the index of the face closest to the request, by width first and weight second, or -1
+        /// when there are no faces. Of two equally distant weights the heavier one is taken for a
+        /// request above medium, the lighter one otherwise.
+        /// </summary>
+        public static int FindClosest(IReadOnlyList<(FontWeight Weight, FontStretch Stretch)> faces, FontWeight weight,
+            FontStretch stretch)
+        {
+            var closest = -1;
+            var closestDistance = (Stretch: 0, Weight: 0, Side: 0);
+
+            for (var i = 0; i < faces.Count; i++)
+            {
+                var difference = (int)faces[i].Weight - (int)weight;
+                var isPreferredSide = weight > FontWeight.Medium ? difference >= 0 : difference <= 0;
+                var distance = (Stretch: Math.Abs((int)faces[i].Stretch - (int)stretch), Weight: Math.Abs(difference),
+                    Side: isPreferredSide ? 0 : 1);
+
+                if (closest < 0 || distance.CompareTo(closestDistance) < 0)
+                {
+                    closest = i;
+                    closestDistance = distance;
+                }
+            }
+
+            return closest;
+        }
+
+        /// <summary>
         /// Converts the entries of a descriptor's variation dictionary to axis values. CoreText
         /// keys the dictionary by axis identifier, which is the axis tag packed big-endian into
         /// an integer (<c>'wght'</c> is 0x77676874), and stores user-space values.

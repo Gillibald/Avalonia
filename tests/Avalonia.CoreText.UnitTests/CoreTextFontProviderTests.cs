@@ -307,23 +307,86 @@ namespace Avalonia.CoreText.UnitTests
         {
             using var provider = new CoreTextFontProvider();
 
-            SystemFontFace? bold = null;
+            Assert.SkipUnless(provider.TryMatchFamily("Skia", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
+                out var bold), "Skia is not installed.");
 
-            foreach (var familyName in new[] { "SF Pro", "SF Pro Text", "SF Pro Display" })
+            var weightTag = OpenTypeTag.Parse("wght");
+
+            Assert.True(bold!.Weight > FontWeight.Normal);
+            Assert.NotNull(bold.VariationSettings);
+            Assert.True(bold.VariationSettings.TryGetValue(weightTag, out var position));
+            Assert.True(bold.TryOpenFontMemory(out var fontMemory));
+
+            var glyphTypeface = new GlyphTypeface(fontMemory);
+
+            try
             {
-                if (provider.TryMatchFamily(familyName, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
-                        out bold))
+                // The axis of this font runs from about 0.5 to 3.2 with the regular weight at 1.
+                Assert.True(position > 1);
+                Assert.Contains(glyphTypeface.NamedInstances, x =>
+                    x.Coordinates.TryGetValue(weightTag, out var value) && Math.Abs(value - position) < 0.01);
+            }
+            finally
+            {
+                glyphTypeface.Dispose();
+            }
+        }
+
+        [MacOSFact]
+        public void Leaning_Faces_Without_An_Italic_Trait_Should_Report_Oblique()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            var checkedCount = 0;
+
+            foreach (var familyName in new[] { "Herculanum", "SignPainter", "Trattatello", "Savoye LET" })
+            {
+                if (!provider.TryMatchFamily(familyName, FontStyle.Italic, FontWeight.Normal, FontStretch.Normal,
+                        out var match))
                 {
-                    break;
+                    continue;
                 }
+
+                Assert.True(match.Style == FontStyle.Oblique, $"{familyName}: {match.Style}");
+                checkedCount++;
             }
 
-            Assert.SkipWhen(bold is null, "SF Pro is not installed.");
+            Assert.SkipWhen(checkedCount == 0, "None of the fonts is installed.");
+        }
 
-            Assert.Equal(FontWeight.Bold, bold!.Weight);
-            Assert.NotNull(bold.VariationSettings);
-            Assert.True(bold.VariationSettings.TryGetValue(OpenTypeTag.Parse("wght"), out var wght));
-            Assert.Equal(700, (double)wght);
+        [MacOSFact]
+        public void Upright_Faces_Should_Not_Report_A_Slant()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            foreach (var familyName in new[] { "Helvetica", "Helvetica Neue", "Times New Roman", "Courier New", "Menlo" })
+            {
+                Assert.True(provider.TryMatchFamily(familyName, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
+                    out var match), familyName);
+                Assert.True(match.Style == FontStyle.Normal, $"{familyName}: {match.Style}");
+            }
+        }
+
+        [MacOSFact]
+        public void Heavy_Italic_Request_Should_Match_A_Designed_Italic()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            // CoreText itself answers these with an upright face.
+            foreach (var (familyName, weight) in new[]
+                     {
+                         ("Helvetica Neue", FontWeight.Black), ("Gill Sans", FontWeight.Black),
+                         ("Optima", FontWeight.Black), ("Bodoni 72", FontWeight.Bold), ("Futura", FontWeight.Bold),
+                     })
+            {
+                if (!provider.TryMatchFamily(familyName, FontStyle.Italic, weight, FontStretch.Normal, out var match))
+                {
+                    continue;
+                }
+
+                Assert.True(match.Style != FontStyle.Normal, $"{familyName}: {match.PostScriptName}");
+                Assert.True(match.Stretch == FontStretch.Normal, $"{familyName}: {match.PostScriptName}");
+            }
         }
 
         [Fact]
@@ -398,6 +461,41 @@ namespace Avalonia.CoreText.UnitTests
             }
 
             Assert.Equal(-0.2, CTMapping.WidthFromFontStretch(FontStretch.Condensed), 6);
+        }
+
+        [Fact]
+        public void Slant_Trait_Should_Mark_A_Face_Oblique_Unless_It_Is_Italic()
+        {
+            Assert.Equal(FontStyle.Italic, CTMapping.ToFontStyle(true, 0));
+            Assert.Equal(FontStyle.Italic, CTMapping.ToFontStyle(true, 0.061));
+            Assert.Equal(FontStyle.Oblique, CTMapping.ToFontStyle(false, 0.017));
+            Assert.Equal(FontStyle.Oblique, CTMapping.ToFontStyle(false, 0.144));
+            Assert.Equal(FontStyle.Normal, CTMapping.ToFontStyle(false, 0));
+            Assert.Equal(FontStyle.Normal, CTMapping.ToFontStyle(false, 0.001));
+        }
+
+        [Fact]
+        public void Closest_Face_Should_Be_Chosen_By_Width_Then_Weight()
+        {
+            var faces = new[]
+            {
+                (FontWeight.Black, FontStretch.Condensed), (FontWeight.Light, FontStretch.Normal),
+                (FontWeight.Normal, FontStretch.Normal), (FontWeight.Bold, FontStretch.Normal),
+            };
+
+            Assert.Equal(3, CTMapping.FindClosest(faces, FontWeight.Black, FontStretch.Normal));
+            Assert.Equal(0, CTMapping.FindClosest(faces, FontWeight.Normal, FontStretch.Condensed));
+            Assert.Equal(1, CTMapping.FindClosest(faces, FontWeight.Thin, FontStretch.Normal));
+            Assert.Equal(-1, CTMapping.FindClosest(Array.Empty<(FontWeight, FontStretch)>(), FontWeight.Normal,
+                FontStretch.Normal));
+
+            var tie = new[] { (FontWeight.Medium, FontStretch.Normal), (FontWeight.Bold, FontStretch.Normal) };
+
+            Assert.Equal(1, CTMapping.FindClosest(tie, FontWeight.SemiBold, FontStretch.Normal));
+
+            tie = new[] { (FontWeight.Medium, FontStretch.Normal), (FontWeight.Light, FontStretch.Normal) };
+
+            Assert.Equal(1, CTMapping.FindClosest(tie, FontWeight.Normal, FontStretch.Normal));
         }
 
         [Fact]
