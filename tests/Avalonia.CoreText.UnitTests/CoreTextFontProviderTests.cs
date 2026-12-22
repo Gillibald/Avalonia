@@ -61,6 +61,22 @@ namespace Avalonia.CoreText.UnitTests
         }
 
         [MacOSFact]
+        public void The_Family_Of_The_Default_Face_Should_Have_A_Bold_Face()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            Assert.True(provider.TryGetDefaultFontFace(out var regular));
+
+            // CoreText's descriptors for this family name no font file.
+            Assert.True(provider.TryMatchFamily(regular.FamilyName, FontStyle.Normal, FontWeight.Bold,
+                FontStretch.Normal, out var bold));
+
+            Assert.Equal(regular.FamilyName, bold.FamilyName);
+            Assert.Equal(FontWeight.Bold, bold.Weight);
+            Assert.True(File.Exists(bold.FilePath));
+        }
+
+        [MacOSFact]
         public void Should_Resolve_Ttc_Face_Index()
         {
             using var provider = new CoreTextFontProvider();

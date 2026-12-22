@@ -1,5 +1,6 @@
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
+using Avalonia.Media.TextFormatting.Unicode;
 using Avalonia.UnitTests;
 using Xunit;
 
@@ -28,6 +29,21 @@ namespace Avalonia.Skia.UnitTests.Media
 
             Assert.NotEqual(0, glyph);
             Assert.False(path.IsEmpty);
+        }
+
+        [MacOSFact("Requires CoreText")]
+        public void A_Character_Matched_In_The_System_Font_Should_Use_Its_Designed_Bold()
+        {
+            using var application = UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(
+                renderInterface: new PlatformRenderInterface(),
+                fontManagerImpl: new RasterInputProbe.Native(new CoreTextFontProvider())));
+            var collection = (FontCollectionBase)FontManager.Current.SystemFonts;
+
+            Assert.True(collection.TryMatchCharacter(0x2192, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
+                null, null, Script.Unknown, out _, out var glyphTypeface));
+
+            Assert.Equal(FontWeight.Bold, glyphTypeface!.Weight);
+            Assert.Equal(FontSimulations.None, glyphTypeface.FontSimulations);
         }
 
         [MacOSFact("Requires CoreText")]
