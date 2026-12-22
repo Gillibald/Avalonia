@@ -23,7 +23,7 @@ namespace Avalonia.Skia.UnitTests.Media
           "resm:Avalonia.Skia.UnitTests.Assets?assembly=Avalonia.Skia.UnitTests";
 
         [Win32Fact("Relies on some installed font family")]
-        public void Should_Cache_A_Heavier_Weight_Simulated_On_The_Heaviest_Face()
+        public void Should_Simulate_A_Heavier_Weight_On_The_Heaviest_Face()
         {
             using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
             {
@@ -37,13 +37,35 @@ namespace Avalonia.Skia.UnitTests.Media
 
                 Assert.True(fontCollection.GlyphTypefaceCache.TryGetValue("Arial", out var glyphTypefaces));
 
-                Assert.Single(glyphTypefaces);
+                // Only the request that was made has an answer.
+                Assert.Equal([new FontCollectionKey(FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal)], glyphTypefaces.Keys);
 
-                Assert.True(glyphTypefaces.ContainsKey(new FontCollectionKey(FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal)));
+                Assert.True(fontCollection.TryGetGlyphTypeface("Arial", FontStyle.Normal, FontWeight.Black, FontStretch.Normal, out var black));
+                Assert.Equal(FontSimulations.None, black.FontSimulations);
+                Assert.Equal(FontWeight.Black, black.Weight);
 
                 fontCollection.TryGetGlyphTypeface("Arial", FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal, out var otherGlyphTypeface);
 
                 Assert.Equal(glyphTypeface, otherGlyphTypeface);
+            }
+        }
+
+        [Win32Theory("Relies on some installed font family")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Should_Keep_A_Typeface_Skia_Slanted_Apart_From_The_Upright_One(bool uprightFirst)
+        {
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(fontManagerImpl: new FontManagerImpl())))
+            {
+                var fontCollection = new TestSystemFontCollection(FontManager.Current.PlatformImpl);
+
+                foreach (var style in uprightFirst ? new[] { FontStyle.Normal, FontStyle.Italic } : [FontStyle.Italic, FontStyle.Normal])
+                {
+                    Assert.True(fontCollection.TryGetGlyphTypeface("Arial Rounded MT", style, FontWeight.Bold, FontStretch.Normal, out var glyphTypeface));
+
+                    Assert.Equal(style != FontStyle.Normal, glyphTypeface.Style != FontStyle.Normal);
+                    Assert.Equal(FontSimulations.None, glyphTypeface.FontSimulations);
+                }
             }
         }
 

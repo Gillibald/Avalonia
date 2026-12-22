@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -10,12 +11,18 @@ namespace Avalonia.Media.Fonts
     internal class SystemFontCollection : FontCollectionBase
     {
         private readonly IFontManagerImpl _platformImpl;
+        private readonly ISystemFontProvider? _provider;
+
+        // The family cache of the base holds the answers to requests. This holds the faces the answers
+        // come from, each loaded once.
+        private readonly ConcurrentDictionary<FontFaceId, GlyphTypeface> _faces = new();
 
         public SystemFontCollection(IFontManagerImpl platformImpl)
         {
             _platformImpl = platformImpl ?? throw new ArgumentNullException(nameof(platformImpl));
+            _provider = platformImpl as ISystemFontProvider;
 
-            var familyNames = _platformImpl.GetInstalledFontFamilyNames().Where(x => !string.IsNullOrEmpty(x));
+            var familyNames = (_provider?.GetFontFamilyNames() ?? _platformImpl.GetInstalledFontFamilyNames()).Where(x => !string.IsNullOrEmpty(x));
 
             foreach (var familyName in familyNames)
             {
@@ -31,8 +38,11 @@ namespace Avalonia.Media.Fonts
             var typeface = new Typeface(familyName, style, weight, stretch).Normalize(out familyName);
             var key = typeface.ToFontCollectionKey();
 
-            // Find an exact match first
-            if (TryGetGlyphTypeface(familyName, key, allowNearestMatch: false, out glyphTypeface))
+            glyphTypeface = null;
+
+            // Find an exact match first. A provider knows every family, while this also accepts a family
+            // whose name only starts with the requested one, if a face of it happens to be loaded.
+            if (_provider is null && TryGetGlyphTypeface(familyName, key, allowNearestMatch: false, out glyphTypeface))
             {
                 return true;
             }
@@ -43,19 +53,35 @@ namespace Avalonia.Media.Fonts
                 return glyphTypeface != null;
             }
 
-            //Try to create the glyph typeface via system font manager
+            if (_provider is not null)
+            {
+                if (!_provider.TryMatchFamily(familyName, style, weight, stretch, out var face))
+                {
+                    TryAddGlyphTypeface(familyName, key, null);
+
+                    return false;
+                }
+
+                if (!TryGetOrAddFace(face, key, out glyphTypeface))
+                {
+                    return false;
+                }
+
+                // Only the requested name and properties get the answer. The names inside the font file
+                // and the platform's own name for the family are requests the provider can answer with
+                // another face.
+                AddAnswer(familyName, key, ref glyphTypeface);
+
+                return true;
+            }
+
             if (!_platformImpl.TryCreateGlyphTypeface(familyName, style, weight, stretch, out var platformTypeface))
             {
-                //Add null to cache to avoid future calls
                 TryAddGlyphTypeface(familyName, key, null);
 
                 return false;
             }
 
-            // The platform matched the request against every installed face of the family, while the
-            // cache only holds earlier requests, so its answer is the match even when it is not the
-            // requested key. A cached nearest match could only pick a face the platform judged worse,
-            // such as an upright Medium for a SemiBold Italic request when the family has a Bold.
             var platformKey = platformTypeface.ToFontCollectionKey();
             var platformFamilyName = platformTypeface.FamilyName;
 
@@ -65,6 +91,10 @@ namespace Avalonia.Media.Fonts
                 return false;
             }
 
+            // The platform matched the request against every installed face of the family, while the
+            // cache only holds earlier requests, so its answer is the match even when it is not the
+            // requested key. A cached nearest match could only pick a face the platform judged worse,
+            // such as an upright Medium for a SemiBold Italic request when the family has a Bold.
             glyphTypeface = platformGlyphTypeface;
 
             if (platformKey != key &&
@@ -73,13 +103,7 @@ namespace Avalonia.Media.Fonts
                 glyphTypeface = synthetic;
             }
 
-            if (!TryAddGlyphTypeface(familyName, key, glyphTypeface) &&
-                _glyphTypefaceCache.TryGetValue(familyName, out var existingMap) &&
-                existingMap.TryGetValue(key, out var existing) && existing is not null)
-            {
-                // Another thread registered a face for this request first.
-                glyphTypeface = existing;
-            }
+            AddAnswer(familyName, key, ref glyphTypeface);
 
             if (!string.Equals(familyName, platformFamilyName, StringComparison.OrdinalIgnoreCase))
             {
@@ -87,6 +111,18 @@ namespace Avalonia.Media.Fonts
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Caches the face that answers a request, or takes the one another thread cached for it first.
+        /// </summary>
+        private void AddAnswer(string familyName, FontCollectionKey key, ref GlyphTypeface glyphTypeface)
+        {
+            if (!TryAddGlyphTypeface(familyName, key, glyphTypeface) &&
+                TryGetCached(familyName, key, out var existing))
+            {
+                glyphTypeface = existing;
+            }
         }
 
         /// <summary>
@@ -136,6 +172,72 @@ namespace Avalonia.Media.Fonts
             return true;
         }
 
+        /// <summary>
+        /// Gets the glyph typeface of a face a provider matched for the requested key, simulated where the
+        /// face lacks a requested style.
+        /// </summary>
+        private bool TryGetOrAddFace(SystemFontFace face, FontCollectionKey requestedKey,
+            [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        {
+            if (!TryGetOrAddFace(face, out glyphTypeface))
+            {
+                return false;
+            }
+
+            if (new FontCollectionKey(face.Style, face.Weight, face.Stretch) != requestedKey &&
+                TryCreateSyntheticGlyphTypeface(glyphTypeface, requestedKey.Style, requestedKey.Weight,
+                    requestedKey.Stretch, out var synthetic))
+            {
+                glyphTypeface = synthetic;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Gets the glyph typeface loaded for a face a provider described, or loads it.
+        /// </summary>
+        private bool TryGetOrAddFace(SystemFontFace face, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+        {
+            var id = face.Id;
+
+            if (_faces.TryGetValue(id, out glyphTypeface))
+            {
+                return true;
+            }
+
+            if (!face.TryOpenFontMemory(out var fontMemory))
+            {
+                return false;
+            }
+
+            var created = GlyphTypeface.TryCreate(fontMemory, FontSimulations.None, face.FamilyName, face.Style,
+                face.Weight, face.VariationSettings, face.Stretch);
+
+            if (created is null)
+            {
+                return false;
+            }
+
+            glyphTypeface = _faces.GetOrAdd(id, created);
+
+            if (!ReferenceEquals(glyphTypeface, created))
+            {
+                // Another thread loaded the face first.
+                created.Dispose();
+            }
+
+            return true;
+        }
+
+        private protected override void DisposeFaces()
+        {
+            foreach (var glyphTypeface in _faces.Values)
+            {
+                glyphTypeface.Dispose();
+            }
+        }
+
         private bool TryGetCached(string familyName, FontCollectionKey key,
             [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
@@ -147,7 +249,21 @@ namespace Avalonia.Media.Fonts
 
         public override bool TryGetFamilyTypefaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<Typeface>? familyTypefaces)
         {
-            return _platformImpl.TryGetFamilyTypefaces(familyName, out familyTypefaces);
+            if (_provider is null)
+            {
+                return _platformImpl.TryGetFamilyTypefaces(familyName, out familyTypefaces);
+            }
+
+            familyTypefaces = null;
+
+            if (!_provider.TryGetFamilyFaces(familyName, out var faces))
+            {
+                return false;
+            }
+
+            familyTypefaces = faces.Select(x => new Typeface(familyName, x.Style, x.Weight, x.Stretch)).ToArray();
+
+            return true;
         }
 
         public override bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch, string? familyName,
@@ -167,6 +283,12 @@ namespace Avalonia.Media.Fonts
             [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
             glyphTypeface = null;
+
+            if (_provider is not null)
+            {
+                return _provider.TryMatchCharacter(codepoint, key.Style, key.Weight, key.Stretch, familyName, culture,
+                           out var face) && TryGetOrAddFace(face, key, out glyphTypeface);
+            }
 
             if (!_platformImpl.TryMatchCharacter(codepoint, key.Style, key.Weight, key.Stretch, familyName, culture, out var platformTypeface))
             {

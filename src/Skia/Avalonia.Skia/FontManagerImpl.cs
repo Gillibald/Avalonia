@@ -15,8 +15,29 @@ using SkiaSharp;
 
 namespace Avalonia.Skia
 {
-    internal class FontManagerImpl : IFontManagerImpl
+    internal class FontManagerImpl : IFontManagerImpl, ISystemFontProvider
     {
+        private readonly SkiaFontProvider _provider = new();
+
+        bool ISystemFontProvider.TryGetDefaultFontFace([NotNullWhen(true)] out SystemFontFace? face)
+            => _provider.TryGetDefaultFontFace(out face);
+
+        IReadOnlyList<string> ISystemFontProvider.GetFontFamilyNames() => _provider.GetFontFamilyNames();
+
+        bool ISystemFontProvider.TryMatchFamily(string familyName, FontStyle style, FontWeight weight,
+            FontStretch stretch, [NotNullWhen(true)] out SystemFontFace? match)
+            => _provider.TryMatchFamily(familyName, style, weight, stretch, out match);
+
+        bool ISystemFontProvider.TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight,
+            FontStretch stretch, string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            => _provider.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match);
+
+        bool ISystemFontProvider.TryGetFamilyFaces(string familyName,
+            [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)
+            => _provider.TryGetFamilyFaces(familyName, out faces);
+
+        void IDisposable.Dispose() => _provider.Dispose();
+
         private readonly AppleSystemFontMatcher _matcher = new();
 
         private SKFontManager _skFontManager = SKFontManager.Default;
@@ -239,6 +260,14 @@ namespace Avalonia.Skia
 
             return new SkiaTypeface(skTypeface, fontSimulations, platformSimulations, reportedStyle, reportedWeight,
                 faceStretch, mayBeNamedInstance: true);
+        }
+
+        /// <inheritdoc cref="GetPlatformSimulations(SKTypeface, bool)"/>
+        internal static FontSimulations GetPlatformSimulations(SKTypeface skTypeface)
+        {
+            SkiaTypeface.ReadTableDirectory(skTypeface, out _, out var hasFvar);
+
+            return GetPlatformSimulations(skTypeface, hasFvar);
         }
 
         /// <summary>

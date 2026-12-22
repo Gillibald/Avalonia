@@ -97,6 +97,11 @@ namespace Avalonia.Media
         // and for a source whose platform typeface is a named instance the platform applied.
         private readonly NormalizedVariationPosition _variationPosition;
 
+        // The axis values the face was loaded with, which a simulated variant of it keeps.
+        private readonly FontVariationSettings? _variationSettings;
+
+        internal FontVariationSettings? VariationSettings => _variationSettings;
+
         // The font metrics of the default instance, which MVAR deltas apply to. A source bound to
         // a named instance reports varied Metrics, so its clones vary these instead.
         private readonly FontMetrics _defaultMetrics;
@@ -179,14 +184,20 @@ namespace Avalonia.Media
         /// <param name="platformFamilyName">The family name the platform lists the face under.</param>
         /// <param name="platformStyle">The style the platform reports, or the requested one for a simulated slant.</param>
         /// <param name="platformWeight">The weight the platform reports, or the requested one for a simulated bold.</param>
+        /// <param name="variationSettings">The axis values of the instance of a variable font the platform matched.</param>
+        /// <param name="platformStretch">The stretch the platform reports for that instance.</param>
         internal GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations, string platformFamilyName,
-            FontStyle platformStyle, FontWeight platformWeight)
-            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight)
+            FontStyle platformStyle, FontWeight platformWeight, FontVariationSettings? variationSettings = null,
+            FontStretch platformStretch = FontStretch.Normal)
+            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight, variationSettings,
+                platformStretch)
         {
         }
 
         private GlyphTypeface(IFontMemory fontMemory, IPlatformTypeface? typeface, FontSimulations fontSimulations,
-            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight)
+            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight,
+            FontVariationSettings? variationSettings = null,
+            FontStretch platformStretch = FontStretch.Normal)
         {
             FontMemory = fontMemory;
             _platformTypeface = typeface;
@@ -446,6 +457,11 @@ namespace Avalonia.Media
                     instanceIndex = FindPlatformNamedInstance(instance, fontWeight, stretch, out position);
                 }
 
+                if (position.IsDefault && variationSettings is not null)
+                {
+                    position = CreateNormalizedPosition(variationSettings);
+                }
+
                 if (!position.IsDefault)
                 {
                     _variationPosition = position;
@@ -480,6 +496,20 @@ namespace Avalonia.Media
                     Weight = GetDefaultWeight(_fvarTable) ?? Weight;
                 }
             }
+
+            // The provider reports the design of the instance. The axis values cannot stand in for it:
+            // Apple's Skia font has a wght axis from 0.48 to 3.2.
+            if (variationSettings is not null)
+            {
+                if ((fontSimulations & FontSimulations.Bold) == 0)
+                {
+                    Weight = platformWeight;
+                }
+
+                Stretch = platformStretch;
+            }
+
+            _variationSettings = variationSettings;
 
             static CultureInfo GetCulture(int lcid)
             {
@@ -1055,11 +1085,14 @@ namespace Avalonia.Media
         /// when the font cannot be read.
         /// </summary>
         internal static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontSimulations fontSimulations,
-            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight)
+            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight,
+            FontVariationSettings? variationSettings = null,
+            FontStretch platformStretch = FontStretch.Normal)
         {
             try
             {
-                return new GlyphTypeface(fontMemory, fontSimulations, platformFamilyName, platformStyle, platformWeight);
+                return new GlyphTypeface(fontMemory, fontSimulations, platformFamilyName, platformStyle, platformWeight,
+                    variationSettings, platformStretch);
             }
             catch (Exception ex)
             {
