@@ -104,7 +104,15 @@ namespace Avalonia.Skia.UnitTests.Media
                     {
                         if (familyFace.TryOpenFontMemory(out var fontMemory))
                         {
-                            faces.Add(Assert.IsType<SkiaFontMemory>(fontMemory).Face!);
+                            // Type 1 fonts have no table directory and no file view.
+                            if (Assert.IsType<SkiaFontMemory>(fontMemory).Face is { } sfntFace)
+                            {
+                                faces.Add(sfntFace);
+                            }
+                            else
+                            {
+                                fontMemory.Dispose();
+                            }
                         }
                     }
                 }
