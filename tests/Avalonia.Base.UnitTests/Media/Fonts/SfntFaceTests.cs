@@ -275,6 +275,68 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             }
         }
 
+        [Fact]
+        public void Should_Map_A_Collection_Face_As_The_First_Of_Its_File()
+        {
+            // The second face has a table directory of its own, told apart by the tag of a table.
+            var ttc = BuildTtc(ReadInterBytes(), faceCount: 2);
+            var directory = (int)BinaryPrimitives.ReadUInt32BigEndian(ttc.AsSpan(12));
+            var directorySize = 12 + BinaryPrimitives.ReadUInt16BigEndian(ttc.AsSpan(directory + 4)) * 16;
+            var content = new byte[ttc.Length + directorySize];
+
+            ttc.CopyTo(content, 0);
+            ttc.AsSpan(directory, directorySize).CopyTo(content.AsSpan(ttc.Length));
+            BinaryPrimitives.WriteUInt32BigEndian(content.AsSpan(16), (uint)ttc.Length);
+            "TEST"u8.CopyTo(content.AsSpan(ttc.Length + 12));
+
+            var testTag = new OpenTypeTag('T', 'E', 'S', 'T');
+            var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".ttc");
+
+            File.WriteAllBytes(path, content);
+
+            try
+            {
+                Assert.True(SfntFace.TryLoad(path, 0, out var first));
+                Assert.True(SfntFace.TryLoad(path, 1, out var second));
+                Assert.True(second.TryMapAsFirstFace(out var memory));
+
+                using (first)
+                using (memory)
+                {
+                    // The mapping does not need the face it was made from.
+                    second.Dispose();
+
+                    Assert.True(SfntFace.TryLoad(new MemoryStream(memory.Memory.ToArray()), 0, out var mapped));
+
+                    using (mapped)
+                    {
+                        Assert.True(mapped.TryGetTable(testTag, out _));
+                        Assert.False(first.TryGetTable(testTag, out _));
+                    }
+
+                    Assert.True(first.TryGetFontFileData(out var data, out _));
+                    Assert.True(data.Span.SequenceEqual(content));
+                }
+
+                Assert.Equal(content, File.ReadAllBytes(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Should_Not_Map_A_Face_That_Was_Not_Loaded_From_A_File()
+        {
+            Assert.True(SfntFace.TryLoad(new MemoryStream(BuildTtc(ReadInterBytes(), faceCount: 2)), 1, out var face));
+
+            using (face)
+            {
+                Assert.False(face.TryMapAsFirstFace(out _));
+            }
+        }
+
         private static readonly OpenTypeTag s_headTag = new OpenTypeTag('h', 'e', 'a', 'd');
 
         /// <summary>The sum of the bytes as big-endian 32-bit words, the last one zero-padded.</summary>

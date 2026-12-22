@@ -367,6 +367,21 @@ namespace Avalonia.Media.Fonts
         }
 
         /// <summary>
+        /// Maps the font file of this face once more, with this face as the first of its collection, for
+        /// consumers that load only the first face. Only the changed page takes memory of its own, and
+        /// neither the file nor other views of it change.
+        /// </summary>
+        /// <param name="memory">The mapped font file, owned by the caller, if the operation succeeds.</param>
+        /// <returns><see langword="true"/> if the file could be mapped; <see langword="false"/> if the face
+        /// was not loaded from a mapped file or the platform cannot map it this way.</returns>
+        internal bool TryMapAsFirstFace([NotNullWhen(true)] out FontFileMemory? memory)
+        {
+            memory = null;
+
+            return false;
+        }
+
+        /// <summary>
         /// Writes this face as a standalone font file: its own table directory followed by its
         /// tables, for consumers that load only the first face of a collection.
         /// </summary>
