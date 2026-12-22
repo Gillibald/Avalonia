@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Avalonia.Base.UnitTests.Media.Fonts;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
+using Avalonia.Media.Fonts.Tables.Hvgl;
 using Avalonia.Platform;
 using Xunit;
 
@@ -185,7 +186,7 @@ namespace Avalonia.CoreText.UnitTests
 
                 var glyphTypeface = new GlyphTypeface(fontMemory);
 
-                Assert.True(HasDrawableTable(glyphTypeface),
+                Assert.True(glyphTypeface.OutlineType != GlyphOutlineType.None || glyphTypeface.BitmapSource is not null,
                     $"{culture}: {match.FamilyName} has no outlines the font system draws");
                 Assert.NotEqual(0, glyphTypeface.CharacterToGlyphMap[0x4E2D]);
 
@@ -193,17 +194,23 @@ namespace Avalonia.CoreText.UnitTests
             }
         }
 
-        private static bool HasDrawableTable(GlyphTypeface glyphTypeface)
+        [MacOSFact]
+        public void Han_Fallback_Should_Keep_The_Hvgl_Face_CoreText_Matched()
         {
-            foreach (var tag in new[] { "glyf", "CFF ", "CFF2", "sbix", "CBDT" })
-            {
-                if (glyphTypeface.FontMemory.TryGetTable(OpenTypeTag.Parse(tag), out _))
-                {
-                    return true;
-                }
-            }
+            Assert.SkipUnless(HvglTable.IsSupported, "The system has no hvgl renderer (macOS 15.4 or later).");
 
-            return false;
+            using var provider = new CoreTextFontProvider();
+
+            // The system answers Chinese text with PingFang UI, whose glyphs are hvgl outlines the
+            // font system draws through the system's renderer; the public PingFang faces exist
+            // only where the font asset was downloaded, and never on iOS.
+            foreach (var culture in new[] { "zh-Hans", "zh-Hant", "zh-HK" })
+            {
+                Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), out var match), culture);
+
+                Assert.StartsWith(".PingFangUI", match.PostScriptName);
+            }
         }
 
         [MacOSFact]
@@ -274,6 +281,26 @@ namespace Avalonia.CoreText.UnitTests
             Assert.True(faceCount > 100, $"only {faceCount} faces checked");
             Assert.True(mismatches.Count == 0,
                 $"{mismatches.Count} of {faceCount} faces differ:\n" + string.Join("\n", mismatches.Take(40)));
+        }
+
+        [MacOSFact]
+        public void The_System_Font_Should_Reach_Its_Weights_Along_Its_Axes()
+        {
+            using var provider = new CoreTextFontProvider();
+            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
+
+            // The system font is a variable font (SFNS) behind a hidden family name; its bold is an
+            // instance of the same file, not a synthetic emboldening of the regular.
+            Assert.True(collection.TryGetDefaultFontFamily(out var family));
+
+            foreach (var weight in new[] { FontWeight.Light, FontWeight.Normal, FontWeight.SemiBold, FontWeight.Bold })
+            {
+                Assert.True(collection.TryGetGlyphTypeface(family.Name, FontStyle.Normal, weight, FontStretch.Normal,
+                    out var glyphTypeface), $"{weight}");
+
+                Assert.Equal(FontSimulations.None, glyphTypeface.FontSimulations);
+                Assert.Equal(weight, glyphTypeface.Weight);
+            }
         }
 
         [MacOSFact]
@@ -682,6 +709,15 @@ namespace Avalonia.CoreText.UnitTests
             buffer[offset + 1] = (byte)(value >> 16);
             buffer[offset + 2] = (byte)(value >> 8);
             buffer[offset + 3] = (byte)value;
+        }
+    }
+
+    public class CoreTextFontProviderMemoryTests
+    {
+        [MacOSFact]
+        public void Every_System_Face_Should_Map_Its_Font_File_Once()
+        {
+            SystemFontMemoryGuard.AssertOneMappedDataPerFile(() => new CoreTextFontProvider());
         }
     }
 

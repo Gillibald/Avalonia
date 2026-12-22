@@ -1,3 +1,7 @@
+using Avalonia.Media.Fonts.Rasterization;
+using Avalonia.Media.TextFormatting;
+using Moq;
+using System.Collections.Generic;
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -391,6 +395,50 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             }
 
             return result;
+        }
+    }
+
+    public class BackendTypefaceFallbackTests
+    {
+        private const string InterFontUri = "resm:Avalonia.Base.UnitTests.Assets.Inter-Regular.ttf?assembly=Avalonia.Base.UnitTests";
+
+        [Fact]
+        public void A_Typeface_The_Backend_Cannot_Load_Gets_A_Managed_Glyph_Run_In_Backend_Mode()
+        {
+            // A backend that refuses the font data, as Skia on macOS refuses collection faces past
+            // the first: the run must still draw, from the managed rasterizer.
+            var renderInterface = new Mock<IPlatformRenderInterface>();
+
+            renderInterface.Setup(x => x.CreateTypeface(It.IsAny<GlyphTypeface>()))
+                .Throws(new InvalidOperationException("The backend cannot load this face."));
+            renderInterface.Setup(x => x.CreateGlyphRun(It.IsAny<GlyphTypeface>(), It.IsAny<double>(),
+                    It.IsAny<IReadOnlyList<GlyphInfo>>(), It.IsAny<Point>()))
+                .Returns(Mock.Of<IGlyphRunImpl>());
+
+            using (UnitTestApplication.Start(TestServices.MockPlatformRenderInterface.With(
+                       renderInterface: renderInterface.Object)))
+            {
+                AvaloniaLocator.CurrentMutable.Bind<GlyphRasterizationOptions>().ToConstant(
+                    new GlyphRasterizationOptions { TextRasterizationMode = TextRasterizationMode.Backend });
+
+                using var stream = SfntFaceTestHelper.OpenAsset(InterFontUri);
+
+                Assert.True(SfntFace.TryLoad(stream, out var face));
+
+                var glyphTypeface = new GlyphTypeface(face);
+
+                using var glyphRun = new GlyphRun(glyphTypeface, 14, "A".AsMemory(),
+                    new[] { glyphTypeface.CharacterToGlyphMap['A'] });
+
+                Assert.IsType<ManagedGlyphRunImpl>(glyphRun.PlatformImpl.Item);
+                Assert.False(glyphTypeface.TryGetPlatformTypeface(out _));
+
+                // Asking again neither throws nor retries.
+                Assert.False(glyphTypeface.TryGetPlatformTypeface(out _));
+                renderInterface.Verify(x => x.CreateTypeface(glyphTypeface), Times.Once);
+
+                glyphTypeface.Dispose();
+            }
         }
     }
 
