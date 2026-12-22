@@ -293,13 +293,15 @@ namespace Avalonia.CoreText.UnitTests
             // instance of the same file, not a synthetic emboldening of the regular.
             Assert.True(collection.TryGetDefaultFontFamily(out var family));
 
+            // CoreText answers with the instance of the requested name: Apple's Light is at 274, its Semibold
+            // at 590.
             foreach (var weight in new[] { FontWeight.Light, FontWeight.Normal, FontWeight.SemiBold, FontWeight.Bold })
             {
                 Assert.True(collection.TryGetGlyphTypeface(family.Name, FontStyle.Normal, weight, FontStretch.Normal,
                     out var glyphTypeface), $"{weight}");
 
                 Assert.Equal(FontSimulations.None, glyphTypeface.FontSimulations);
-                Assert.Equal(weight, glyphTypeface.Weight);
+                Assert.InRange((int)glyphTypeface.Weight, (int)weight - 50, (int)weight + 50);
             }
         }
 

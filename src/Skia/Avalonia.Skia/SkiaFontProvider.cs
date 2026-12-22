@@ -54,14 +54,9 @@ namespace Avalonia.Skia
             using var styleSet = _fontManager.GetFontStyles(familyName);
 
             var result = new List<SystemFontFace>(styleSet.Count);
-            var listed = new HashSet<(FontStyle, FontWeight, FontStretch)>();
-
             for (var i = 0; i < styleSet.Count; i++)
             {
-                // A simulated variant the platform lists resolves to the face it was made from, which
-                // is listed once.
-                if (TryCreateFace(styleSet.CreateTypeface(i), familyName, out var face) &&
-                    listed.Add((face.Style, face.Weight, face.Stretch)))
+                if (TryCreateFace(styleSet.CreateTypeface(i), familyName, out var face) && !IsListed(face))
                 {
                     result.Add(face);
                 }
@@ -70,6 +65,22 @@ namespace Avalonia.Skia
             faces = result;
 
             return result.Count > 0;
+
+            // A simulated variant the platform lists resolves to the face it was made from, which is listed
+            // once. Other faces can share all properties, such as Avenir Book and Avenir Roman.
+            bool IsListed(SystemFontFace face)
+            {
+                foreach (var other in result)
+                {
+                    if (other.Style == face.Style && other.Weight == face.Weight && other.Stretch == face.Stretch &&
+                        SkiaSystemFontFace.IsSameFace((SKTypeface)other.Source, (SKTypeface)face.Source))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
         }
 
         public void Dispose()
