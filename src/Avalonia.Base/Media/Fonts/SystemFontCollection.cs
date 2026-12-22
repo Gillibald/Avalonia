@@ -368,10 +368,24 @@ namespace Avalonia.Media.Fonts
                 return new CharacterMatchCache.Match(GetMatchedFamily(key.FamilyName), glyphTypeface);
             }
 
-            // A symbol font the text did not ask for must not answer for a letter.
             if (!provider.TryMatchCharacter(key.Codepoint, style, weight, stretch, key.FamilyName, culture,
-                    out var face) ||
-                !TryGetOrAddFace(face, key.Properties, out glyphTypeface) ||
+                    out var face))
+            {
+                return default;
+            }
+
+            // Platforms look for the character first and can return the regular face of a family that has
+            // a bold one. A family can also have a bold face without the character, so it is checked.
+            // A symbol font the text did not ask for must not answer for a letter.
+            if (new FontCollectionKey(face.Style, face.Weight, face.Stretch) != key.Properties &&
+                !string.IsNullOrEmpty(face.FamilyName) &&
+                TryGetFamilyGlyphTypeface(face.FamilyName, style, weight, stretch, out glyphTypeface) &&
+                glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
+            {
+                return new CharacterMatchCache.Match(GetMatchedFamily(face.FamilyName), glyphTypeface);
+            }
+
+            if (!TryGetOrAddFace(face, key.Properties, out glyphTypeface) ||
                 !glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
             {
                 return default;
