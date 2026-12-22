@@ -97,6 +97,11 @@ namespace Avalonia.Media
         // and for a source whose platform typeface is a named instance the platform applied.
         private readonly NormalizedVariationPosition _variationPosition;
 
+        // The axis values the face was loaded with, which a simulated variant of it keeps.
+        private readonly FontVariationSettings? _variationSettings;
+
+        internal FontVariationSettings? VariationSettings => _variationSettings;
+
         // The font metrics of the default instance, which MVAR deltas apply to. A source bound to
         // a named instance reports varied Metrics, so its clones vary these instead.
         private readonly FontMetrics _defaultMetrics;
@@ -180,13 +185,23 @@ namespace Avalonia.Media
         /// <param name="platformStyle">The style the platform reports, or the requested one for a simulated slant.</param>
         /// <param name="platformWeight">The weight the platform reports, or the requested one for a simulated bold.</param>
         internal GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations, string platformFamilyName,
-            FontStyle platformStyle, FontWeight platformWeight)
-            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight)
+            FontStyle platformStyle, FontWeight platformWeight, FontVariationSettings? variationSettings = null)
+            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight, variationSettings)
+        {
+        }
+
+        /// <summary>
+        /// Initializes a glyph typeface over font data.
+        /// </summary>
+        /// <param name="fontMemory">The font data, owned by the new instance.</param>
+        public GlyphTypeface(IFontMemory fontMemory)
+            : this(fontMemory, null, FontSimulations.None, string.Empty, FontStyle.Normal, FontWeight.Normal)
         {
         }
 
         private GlyphTypeface(IFontMemory fontMemory, IPlatformTypeface? typeface, FontSimulations fontSimulations,
-            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight)
+            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight,
+            FontVariationSettings? variationSettings = null)
         {
             FontMemory = fontMemory;
             _platformTypeface = typeface;
@@ -451,6 +466,11 @@ namespace Avalonia.Media
                     }
                 }
 
+                if (position.IsDefault && variationSettings is not null)
+                {
+                    position = CreateNormalizedPosition(variationSettings);
+                }
+
                 if (!position.IsDefault)
                 {
                     _variationPosition = position;
@@ -481,6 +501,22 @@ namespace Avalonia.Media
                     }
                 }
             }
+
+            // The descriptor of an instance reports the design the platform lists it with.
+            if (variationSettings is not null && (fontSimulations & FontSimulations.Bold) == 0)
+            {
+                if (variationSettings.TryGetValue(s_weightAxisTag, out var instanceWeight))
+                {
+                    Weight = ToFontWeight((float)instanceWeight);
+                }
+            }
+
+            if (variationSettings is not null && variationSettings.TryGetValue(s_widthAxisTag, out var instanceWidth))
+            {
+                Stretch = ToFontStretch((float)instanceWidth);
+            }
+
+            _variationSettings = variationSettings;
 
             static CultureInfo GetCulture(int lcid)
             {
@@ -891,11 +927,13 @@ namespace Avalonia.Media
         /// when the font cannot be read.
         /// </summary>
         internal static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontSimulations fontSimulations,
-            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight)
+            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight,
+            FontVariationSettings? variationSettings = null)
         {
             try
             {
-                return new GlyphTypeface(fontMemory, fontSimulations, platformFamilyName, platformStyle, platformWeight);
+                return new GlyphTypeface(fontMemory, fontSimulations, platformFamilyName, platformStyle, platformWeight,
+                    variationSettings);
             }
             catch (Exception ex)
             {

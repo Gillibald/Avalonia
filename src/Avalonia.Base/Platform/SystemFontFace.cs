@@ -23,13 +23,16 @@ namespace Avalonia.Platform
         /// <param name="filePath">The path of the font file.</param>
         /// <param name="faceIndex">The zero-based index of the face within the font file.</param>
         /// <param name="postScriptName">The PostScript name of the face, if known.</param>
+        /// <param name="variationSettings">The axis values of a named instance of a variable font.</param>
         public SystemFontFace(string familyName, FontStyle style, FontWeight weight, FontStretch stretch,
-            string filePath, int faceIndex, string? postScriptName = null)
+            string filePath, int faceIndex, string? postScriptName = null,
+            FontVariationSettings? variationSettings = null)
             : this(familyName, style, weight, stretch)
         {
             FilePath = filePath;
             FaceIndex = faceIndex;
             PostScriptName = postScriptName;
+            VariationSettings = variationSettings;
         }
 
         internal SystemFontFace(string familyName, FontStyle style, FontWeight weight, FontStretch stretch)
@@ -77,9 +80,21 @@ namespace Avalonia.Platform
         public string? PostScriptName { get; }
 
         /// <summary>
+        /// Gets the axis values of the instance of a variable font the face is, or
+        /// <see langword="null"/> for a static font and the default instance.
+        /// </summary>
+        public FontVariationSettings? VariationSettings { get; }
+
+        /// <summary>
         /// Opens the font data of the face. The caller owns the result.
         /// </summary>
-        internal virtual bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+        public bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+            => TryOpenFontMemoryCore(out fontMemory);
+
+        /// <summary>
+        /// Opens the font data of the face where it does not come from <see cref="FilePath"/>.
+        /// </summary>
+        internal virtual bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
         {
             fontMemory = null;
 

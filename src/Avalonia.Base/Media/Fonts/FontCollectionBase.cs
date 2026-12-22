@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -613,7 +613,7 @@ namespace Avalonia.Media.Fonts
             if (sharedMemory is not null)
             {
                 syntheticGlyphTypeface = GlyphTypeface.TryCreate(sharedMemory.Share(), fontSimulations,
-                    glyphTypeface.PlatformFamilyName, style, weight);
+                    glyphTypeface.PlatformFamilyName, style, weight, glyphTypeface.VariationSettings);
 
                 if (syntheticGlyphTypeface is null)
                     return false;

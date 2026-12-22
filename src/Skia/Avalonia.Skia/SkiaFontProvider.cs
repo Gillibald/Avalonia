@@ -157,7 +157,7 @@ namespace Avalonia.Skia
                 _typeface = typeface;
             }
 
-            internal override bool TryOpenFontMemory([NotNullWhen(true)] out IFontMemory? fontMemory)
+            internal override bool TryOpenFontMemoryCore([NotNullWhen(true)] out IFontMemory? fontMemory)
             {
                 TryOpenFile(out var face);
 
