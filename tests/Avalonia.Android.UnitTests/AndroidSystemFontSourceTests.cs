@@ -84,7 +84,6 @@ namespace Avalonia.Android.UnitTests
         {
             // Faces map their files through the font manager of the application loading them.
             using var scope = AvaloniaLocator.EnterScope();
-            AvaloniaLocator.CurrentMutable.Bind<IFontManagerImpl>().ToConstant(new EmptyFontManagerImpl());
             using var fontManager = FontManager.Current;
 
             // Updated fonts outside the configuration (Google Sans under /data/fonts/files) are

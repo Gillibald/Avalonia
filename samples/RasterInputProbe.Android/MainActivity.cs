@@ -28,12 +28,12 @@ namespace RasterInputProbe
             {
                 try
                 {
-                    var skia = new FontManagerImpl();
+                    var skia = new SkiaFontProvider();
                     var type = typeof(Avalonia.Android.AvaloniaView).Assembly.GetType("Avalonia.Android.Platform.Fonts.AndroidFontProvider", true)!;
                     var android = (ISystemFontProvider)Activator.CreateInstance(type, nonPublic: true)!;
-                    var families = skia.GetInstalledFontFamilyNames().Concat(android.GetFontFamilyNames()).Distinct().ToArray();
+                    var families = skia.GetFontFamilyNames().Concat(android.GetFontFamilyNames()).Distinct().ToArray();
                     Probe.Run(Path.Combine(dir, "raster.stack-skia.tsv"), skia, families);
-                    Probe.Run(Path.Combine(dir, "raster.stack-native.tsv"), new Probe.Native(android), families);
+                    Probe.Run(Path.Combine(dir, "raster.stack-native.tsv"), android, families);
                     File.WriteAllText(Path.Combine(dir, "done"), "ok");
                 }
                 catch (Exception e) { File.WriteAllText(Path.Combine(dir, "done"), e.ToString()); }
@@ -67,13 +67,15 @@ namespace RasterInputProbe
         }
 
 
-        public static void Run(string path, IFontManagerImpl impl, IReadOnlyList<string> families)
+        public static void Run(string path, ISystemFontProvider provider, IReadOnlyList<string> families)
         {
             using (AvaloniaLocator.EnterScope())
             {
                 AvaloniaLocator.CurrentMutable.Bind<IPlatformRenderInterface>().ToConstant(new PlatformRenderInterface())
-                    .Bind<IAssetLoader>().ToConstant(new StandardAssetLoader()).Bind<IFontManagerImpl>().ToConstant(impl).Bind<ITextShaperImpl>().ToConstant(new HarfBuzzTextShaper());
-                AvaloniaLocator.CurrentMutable.Bind<FontManager>().ToConstant(new FontManager(impl));
+                    .Bind<IAssetLoader>().ToConstant(new StandardAssetLoader()).Bind<ITextShaperImpl>().ToConstant(new HarfBuzzTextShaper());
+                var fontManager = new FontManager();
+                fontManager.AddFontCollection(new SystemFontCollection(FontManager.SystemFontsKey, provider));
+                AvaloniaLocator.CurrentMutable.Bind<FontManager>().ToConstant(fontManager);
                 using var w = new StreamWriter(path);
                 foreach (var family in families.OrderBy(x => x, StringComparer.Ordinal))
                     foreach (var style in new[] { FontStyle.Normal, FontStyle.Italic })
@@ -92,24 +94,5 @@ namespace RasterInputProbe
                         }
             }
         }
-        public sealed class Native : IFontManagerImpl, ISystemFontProvider
-        {
-            private readonly IFontManagerImpl _i = new FontManagerImpl();
-            private readonly ISystemFontProvider _p;
-            public Native(ISystemFontProvider p) => _p = p;
-            public string GetDefaultFontFamilyName() => _i.GetDefaultFontFamilyName();
-            public string[] GetInstalledFontFamilyNames(bool c = false) => _i.GetInstalledFontFamilyNames(c);
-            public bool TryMatchCharacter(int cp, FontStyle s, FontWeight w, FontStretch st, string? f, CultureInfo? c, [NotNullWhen(true)] out IPlatformTypeface? t) => throw new InvalidOperationException();
-            public bool TryCreateGlyphTypeface(string f, FontStyle s, FontWeight w, FontStretch st, [NotNullWhen(true)] out IPlatformTypeface? t) => throw new InvalidOperationException();
-            public bool TryCreateGlyphTypeface(Stream s, FontSimulations f, [NotNullWhen(true)] out IPlatformTypeface? t) => _i.TryCreateGlyphTypeface(s, f, out t);
-            public bool TryGetFamilyTypefaces(string f, [NotNullWhen(true)] out IReadOnlyList<Typeface>? t) => throw new InvalidOperationException();
-            public bool TryGetDefaultFontFace([NotNullWhen(true)] out SystemFontFace? face) => _p.TryGetDefaultFontFace(out face);
-            public IReadOnlyList<string> GetFontFamilyNames() => _p.GetFontFamilyNames();
-            public bool TryMatchFamily(string f, FontStyle s, FontWeight w, FontStretch st, [NotNullWhen(true)] out SystemFontFace? m) => _p.TryMatchFamily(f, s, w, st, out m);
-            public bool TryMatchCharacter(int cp, FontStyle s, FontWeight w, FontStretch st, string? f, CultureInfo? c, [NotNullWhen(true)] out SystemFontFace? m) => _p.TryMatchCharacter(cp, s, w, st, f, c, out m);
-            public bool TryGetFamilyFaces(string f, [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? x) => _p.TryGetFamilyFaces(f, out x);
-            public void Dispose() => _p.Dispose();
-        }
-
     }
 }

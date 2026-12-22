@@ -71,12 +71,13 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 }
 
                 Assert.NotEmpty(ownersByFile);
+                Assert.All(FontFileCache.GetSnapshot().Where(x => x.Key is string),
+                    x => Assert.Equal(typeof(FontFileMemory), x.OwnerType));
 
                 foreach (var (file, owners) in ownersByFile)
                 {
                     var owner = Assert.Single(owners);
 
-                    Assert.IsType<FontFileMemory>(owner);
                     Assert.Equal(new FileInfo(file).Length, owner.Memory.Length);
                 }
 
