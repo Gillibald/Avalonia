@@ -182,6 +182,8 @@ namespace Avalonia.Media
         /// <param name="platformFamilyName">The family name the platform lists the face under.</param>
         /// <param name="platformStyle">The style the platform reports, or the requested one for a simulated slant.</param>
         /// <param name="platformWeight">The weight the platform reports, or the requested one for a simulated bold.</param>
+        /// <param name="variationSettings">The axis values of the instance of a variable font the platform matched.</param>
+        /// <param name="platformStretch">The stretch the platform reports for that instance.</param>
         internal GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations, string platformFamilyName,
             FontStyle platformStyle, FontWeight platformWeight, FontVariationSettings? variationSettings = null,
             FontStretch platformStretch = FontStretch.Normal)
