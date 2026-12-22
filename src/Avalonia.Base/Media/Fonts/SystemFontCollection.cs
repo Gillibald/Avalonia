@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
+using Avalonia.Media.TextFormatting.Unicode;
 using Avalonia.Platform;
 
 namespace Avalonia.Media.Fonts
@@ -16,6 +17,19 @@ namespace Avalonia.Media.Fonts
         // The family cache of the base holds the answers to requests. This holds the faces the answers
         // come from, each loaded once.
         private readonly ConcurrentDictionary<FontFaceId, GlyphTypeface> _faces = new();
+
+        private readonly CharacterMatchCache _characterMatches = new();
+
+        // One font family for all character matches of a name.
+        private readonly ConcurrentDictionary<string, FontFamily> _matchedFamilies = new();
+
+        // Platforms match characters with fonts they do not list as a family. These are found under the
+        // name and properties the match was returned with, if the provider does not know the name.
+        private readonly ConcurrentDictionary<(string FamilyName, FontCollectionKey Key), GlyphTypeface> _matchedFaces = new();
+
+        // The properties of the face the provider has for a family request, without simulations. Text in a
+        // style its fallback font lacks would otherwise ask again for every character.
+        private readonly ConcurrentDictionary<(string FamilyName, FontCollectionKey Key), FontCollectionKey?> _familyFaceKeys = new();
 
         public SystemFontCollection(IFontManagerImpl platformImpl)
         {
@@ -33,6 +47,14 @@ namespace Avalonia.Media.Fonts
         public override Uri Key => FontManager.SystemFontsKey;
 
         public override bool TryGetGlyphTypeface(string familyName, FontStyle style, FontWeight weight,
+            FontStretch stretch, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
+            => TryMatchFamily(familyName, style, weight, stretch, out glyphTypeface) ||
+               _matchedFaces.TryGetValue((familyName, new FontCollectionKey(style, weight, stretch)), out glyphTypeface);
+
+        /// <summary>
+        /// Gets the glyph typeface of the family with the given name, which can end in style words.
+        /// </summary>
+        private bool TryMatchFamily(string familyName, FontStyle style, FontWeight weight,
             FontStretch stretch, [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
             var typeface = new Typeface(familyName, style, weight, stretch).Normalize(out var normalizedFamilyName);
@@ -288,11 +310,137 @@ namespace Avalonia.Media.Fonts
 
         public override bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch, string? familyName,
            CultureInfo? culture, out Typeface match)
+            => TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, Script.Unknown, out match, out _);
+
+        internal override bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
+            string? familyName, CultureInfo? culture, Script shapingScript, out Typeface match,
+            out GlyphTypeface? glyphTypeface)
         {
-            // Delegate to the base algorithm. The platform call is exposed through
-            // TryMatchCharacterFromPlatform and invoked at most once per (script-bucket, culture)
-            // pair by the base implementation, after every cached candidate has been considered.
-            return base.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match);
+            if (_provider is null)
+            {
+                // Delegate to the base algorithm. The platform call is exposed through
+                // TryMatchCharacterFromPlatform and invoked at most once per (script-bucket, culture)
+                // pair by the base implementation, after every cached candidate has been considered.
+                return base.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, shapingScript,
+                    out match, out glyphTypeface);
+            }
+
+            if (familyName == FontFamily.DefaultFontFamilyName)
+            {
+                familyName = null;
+            }
+
+            // Providers use the current culture when there is none.
+            var key = new CharacterMatchCache.Key(codepoint, new FontCollectionKey(style, weight, stretch), familyName,
+                (culture ?? CultureInfo.CurrentUICulture).Name);
+
+            if (!_characterMatches.TryGet(key, out var characterMatch))
+            {
+                characterMatch = MatchCharacter(_provider, key, culture);
+                _characterMatches.Add(key, characterMatch);
+            }
+
+            glyphTypeface = characterMatch.GlyphTypeface;
+
+            if (glyphTypeface is null || !glyphTypeface.CanShapeScript(shapingScript))
+            {
+                match = default;
+                glyphTypeface = null;
+
+                return false;
+            }
+
+            match = new Typeface(characterMatch.FontFamily!, style, weight, stretch);
+
+            return true;
+        }
+
+        /// <summary>
+        /// Finds the face for a character: that of the requested family if it has the character, otherwise
+        /// the one the provider picks. Loaded faces are not searched, because the result would depend on
+        /// what was used before.
+        /// </summary>
+        private CharacterMatchCache.Match MatchCharacter(ISystemFontProvider provider, in CharacterMatchCache.Key key,
+            CultureInfo? culture)
+        {
+            var (style, weight, stretch) = key.Properties;
+
+            if (!string.IsNullOrEmpty(key.FamilyName) &&
+                TryMatchFamily(key.FamilyName, style, weight, stretch, out var glyphTypeface) &&
+                glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: true))
+            {
+                return new CharacterMatchCache.Match(GetMatchedFamily(key.FamilyName), glyphTypeface);
+            }
+
+            if (!provider.TryMatchCharacter(key.Codepoint, style, weight, stretch, key.FamilyName, culture,
+                    CharacterPresentation.Default, out var face))
+            {
+                return default;
+            }
+
+            // Platforms look for the character first and can return the regular face of a family that has
+            // a bold one. A family can also have a bold face without the character, so it is checked.
+            // A symbol font the text did not ask for must not answer for a letter.
+            if (HasCloserFamilyFace(provider, face, key.Properties) &&
+                TryGetFamilyGlyphTypeface(face.FamilyName, style, weight, stretch, out glyphTypeface) &&
+                glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
+            {
+                return new CharacterMatchCache.Match(GetMatchedFamily(face.FamilyName), glyphTypeface);
+            }
+
+            if (!TryGetOrAddFace(face, key.Properties, out glyphTypeface) ||
+                !glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
+            {
+                return default;
+            }
+
+            var familyName = string.IsNullOrEmpty(face.FamilyName) ? glyphTypeface.FamilyName : face.FamilyName;
+
+            _matchedFaces.TryAdd((familyName, key.Properties), glyphTypeface);
+
+            return new CharacterMatchCache.Match(GetMatchedFamily(familyName), glyphTypeface);
+        }
+
+        /// <summary>
+        /// Gets whether the family of a face matched for a character has a face closer to the request.
+        /// </summary>
+        /// <remarks>
+        /// A family request can find another design, such as the display size of PingFang UI instead of its
+        /// text size, so a face that is no closer does not replace the matched one.
+        /// </remarks>
+        private bool HasCloserFamilyFace(ISystemFontProvider provider, SystemFontFace face, FontCollectionKey requestedKey)
+        {
+            var faceKey = new FontCollectionKey(face.Style, face.Weight, face.Stretch);
+
+            if (faceKey == requestedKey || string.IsNullOrEmpty(face.FamilyName))
+            {
+                return false;
+            }
+
+            var request = (face.FamilyName, requestedKey);
+
+            if (!_familyFaceKeys.TryGetValue(request, out var familyKey))
+            {
+                familyKey = provider.TryMatchFamily(face.FamilyName, requestedKey.Style, requestedKey.Weight,
+                    requestedKey.Stretch, out var familyFace) ?
+                    new FontCollectionKey(familyFace.Style, familyFace.Weight, familyFace.Stretch) :
+                    null;
+
+                _familyFaceKeys.TryAdd(request, familyKey);
+            }
+
+            return familyKey is { } closest &&
+                   KeyDistance(closest, requestedKey) < KeyDistance(faceKey, requestedKey);
+        }
+
+        private FontFamily GetMatchedFamily(string familyName)
+        {
+            if (_matchedFamilies.TryGetValue(familyName, out var fontFamily))
+            {
+                return fontFamily;
+            }
+
+            return _matchedFamilies.GetOrAdd(familyName, new FontFamily(null, Key.AbsoluteUri + "#" + familyName));
         }
 
         protected override bool TryMatchCharacterFromPlatform(
@@ -303,12 +451,6 @@ namespace Avalonia.Media.Fonts
             [NotNullWhen(true)] out GlyphTypeface? glyphTypeface)
         {
             glyphTypeface = null;
-
-            if (_provider is not null)
-            {
-                return _provider.TryMatchCharacter(codepoint, key.Style, key.Weight, key.Stretch, familyName, culture,
-                           out var face) && TryGetOrAddFace(face, key, out glyphTypeface);
-            }
 
             if (!_platformImpl.TryMatchCharacter(codepoint, key.Style, key.Weight, key.Stretch, familyName, culture, out var platformTypeface))
             {

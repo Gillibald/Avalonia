@@ -555,6 +555,7 @@ namespace Avalonia.Media.TextFormatting
         private static bool CanShapeTogether(TextRunProperties x, TextRunProperties y)
             => MathUtilities.AreClose(x.FontRenderingEmSize, y.FontRenderingEmSize)
                && x.Typeface == y.Typeface
+               && ReferenceEquals(x.CachedGlyphTypeface, y.CachedGlyphTypeface)
                && x.BaselineAlignment == y.BaselineAlignment;
 
         private static void ShapeTogether(IReadOnlyList<UnshapedTextRun> textRuns, ReadOnlyMemory<char> text,

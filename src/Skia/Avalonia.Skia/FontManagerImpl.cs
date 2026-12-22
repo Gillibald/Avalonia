@@ -29,8 +29,9 @@ namespace Avalonia.Skia
             => _provider.TryMatchFamily(familyName, style, weight, stretch, out match);
 
         bool ISystemFontProvider.TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight,
-            FontStretch stretch, string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
-            => _provider.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match);
+            FontStretch stretch, string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
+            => _provider.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, presentation, out match);
 
         bool ISystemFontProvider.TryGetFamilyFaces(string familyName,
             [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)

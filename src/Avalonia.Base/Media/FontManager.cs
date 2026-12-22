@@ -326,7 +326,19 @@ namespace Avalonia.Media
         /// </summary>
         internal bool TryMatchCharacter(int codepoint, FontStyle fontStyle, FontWeight fontWeight,
             FontStretch fontStretch, FontFamily? fontFamily, CultureInfo? culture, Script shapingScript, out Typeface typeface)
+            => TryMatchCharacter(codepoint, fontStyle, fontWeight, fontStretch, fontFamily, culture, shapingScript,
+                out typeface, out _);
+
+        /// <summary>
+        /// Character-to-typeface match that also returns the matched face, without variations, or
+        /// <see langword="null"/> if it has to be looked up from <paramref name="typeface"/>.
+        /// </summary>
+        internal bool TryMatchCharacter(int codepoint, FontStyle fontStyle, FontWeight fontWeight,
+            FontStretch fontStretch, FontFamily? fontFamily, CultureInfo? culture, Script shapingScript,
+            out Typeface typeface, out GlyphTypeface? matchedGlyphTypeface)
         {
+            matchedGlyphTypeface = null;
+
             if (_fontFallbacks != null)
             {
                 foreach (var fallback in _fontFallbacks)
@@ -364,7 +376,7 @@ namespace Avalonia.Media
                         if (TryGetFontCollection(source, out var fontCollection) &&
                             // With composite fonts we need to first check if the font collection contains the family if not we skip it
                             fontCollection.TryGetGlyphTypeface(familyName, fontStyle, fontWeight, fontStretch, out _) &&
-                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, familyName, culture, shapingScript, out typeface))
+                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, familyName, culture, shapingScript, out typeface, out matchedGlyphTypeface))
                         {
                             if (typeface.FontFamily.Name == DefaultFontFamily.Name && i + 1 < compositeKey.Keys.Count)
                             {
@@ -381,7 +393,7 @@ namespace Avalonia.Media
                 if (fontUri.IsFontCollection())
                 {
                     if (TryGetFontCollection(fontUri, out var fontCollection) &&
-                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, fontFamily.Name, culture, shapingScript, out typeface))
+                            TryMatchCharacterInCollection(fontCollection, codepoint, fontStyle, fontWeight, fontStretch, fontFamily.Name, culture, shapingScript, out typeface, out matchedGlyphTypeface))
                     {
                         return true;
                     }
@@ -390,20 +402,22 @@ namespace Avalonia.Media
 
             //Try to find a match with the system font collection
             return TryMatchCharacterInCollection(SystemFonts, codepoint, fontStyle, fontWeight, fontStretch,
-                fontFamily?.Name, culture, shapingScript, out typeface);
+                fontFamily?.Name, culture, shapingScript, out typeface, out matchedGlyphTypeface);
         }
 
         // Routes through the shaping-aware overload when the collection is a FontCollectionBase (all
         // built-in collections are); a foreign IFontCollection gets the unconstrained match.
         private static bool TryMatchCharacterInCollection(IFontCollection fontCollection, int codepoint,
             FontStyle fontStyle, FontWeight fontWeight, FontStretch fontStretch, string? familyName,
-            CultureInfo? culture, Script shapingScript, out Typeface typeface)
+            CultureInfo? culture, Script shapingScript, out Typeface typeface, out GlyphTypeface? glyphTypeface)
         {
             if (fontCollection is FontCollectionBase fontCollectionBase)
             {
                 return fontCollectionBase.TryMatchCharacter(codepoint, fontStyle, fontWeight, fontStretch,
-                    familyName, culture, shapingScript, out typeface);
+                    familyName, culture, shapingScript, out typeface, out glyphTypeface);
             }
+
+            glyphTypeface = null;
 
             return fontCollection.TryMatchCharacter(codepoint, fontStyle, fontWeight, fontStretch, familyName,
                 culture, out typeface);

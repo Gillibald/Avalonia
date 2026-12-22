@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
+using Avalonia.Media.TextFormatting.Unicode;
 using Avalonia.Platform;
 using Avalonia.UnitTests;
 using Xunit;
@@ -192,32 +193,146 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             });
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_Character_Should_Be_Matched_By_The_Provider_Whatever_Is_Loaded(bool load)
+        {
+            Run([("Matched", FontStyle.Normal, FontWeight.Normal), ("Loaded", FontStyle.Normal, FontWeight.Normal)],
+                (collection, _) =>
+                {
+                    if (load)
+                    {
+                        Assert.True(collection.TryGetGlyphTypeface("Loaded", FontStyle.Normal, FontWeight.Normal,
+                            FontStretch.Normal, out var _));
+                    }
+
+                    Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal,
+                        FontStretch.Normal, null, null, out var match));
+
+                    Assert.Equal("Matched", match.FontFamily.Name);
+                });
+        }
+
         [Fact]
-        public void A_Character_Match_Should_Be_The_Face_Its_Typeface_Resolves_To()
+        public void A_Character_Match_Should_Not_Answer_For_Its_Family()
         {
             RunFiles(2, files =>
             [
                 new SystemFontFace("Inter", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0),
-                new SystemFontFace("Inter", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[1], 0),
+                new SystemFontFace("Inter", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal, files[1], 0),
             ], (collection, provider) =>
             {
-                // The font file cache belongs to the font manager.
-                _ = FontManager.Current;
+                // The provider answers the character with the regular face, although the family has a bold one.
+                provider.Match = (_, weight) => weight == FontWeight.Bold ? 1 : 0;
 
-                // Only the first face is said to cover the character, but the family matches the second.
+                Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
+                    null, null, out _));
+                Assert.True(collection.TryGetGlyphTypeface("Inter", FontStyle.Normal, FontWeight.Bold,
+                    FontStretch.Normal, out var bold));
+
+                Assert.Equal(FontSimulations.None, bold.FontSimulations);
+            });
+        }
+
+        [Fact]
+        public void A_Character_Should_Be_Matched_With_The_Designed_Face_Of_Its_Family()
+        {
+            RunFiles(2, files =>
+            [
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0),
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal, files[1], 0),
+            ], (collection, provider) =>
+            {
+                // The provider answers the character with the regular face, although the family has a bold one.
+                provider.Match = (_, weight) => weight == FontWeight.Bold ? 1 : 0;
+
+                Assert.True(((FontCollectionBase)collection).TryMatchCharacter('A', FontStyle.Normal, FontWeight.Bold,
+                    FontStretch.Normal, null, null, Script.Unknown, out var match, out var matched));
+
+                Assert.Equal(FontWeight.Bold, matched!.Weight);
+                Assert.Equal(FontSimulations.None, matched.FontSimulations);
+
+                // Looking the match up by its name finds the same face.
+                Assert.True(collection.TryGetGlyphTypeface(match.FontFamily.Name, match.Style, match.Weight,
+                    match.Stretch, out var resolved));
+                Assert.Same(matched, resolved);
+            });
+        }
+
+        [Theory]
+        [InlineData(FontStyle.Italic, FontWeight.Normal)]
+        [InlineData(FontStyle.Normal, FontWeight.Black)]
+        public void A_Character_Match_Should_Not_Be_Replaced_By_A_Face_That_Is_No_Closer(FontStyle style,
+            FontWeight weight)
+        {
+            // PingFang UI has a text and a display design under one name.
+            RunFiles(2, files =>
+            [
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0),
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[1], 0),
+            ], (collection, provider) =>
+            {
                 provider.Match = (_, _) => 1;
 
+                Assert.True(((FontCollectionBase)collection).TryMatchCharacter('A', style, weight,
+                    FontStretch.Normal, null, null, Script.Unknown, out _, out var matched));
+                Assert.True(collection.TryGetGlyphTypeface("Family", style, weight, FontStretch.Normal,
+                    out var named));
+
+                Assert.False(ShareFontData(matched!.FontMemory, named.FontMemory));
+            });
+        }
+
+        [Fact]
+        public void The_Provider_Should_Be_Asked_Once_For_A_Character()
+        {
+            Run([("Family", FontStyle.Normal, FontWeight.Normal)], (collection, provider) =>
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal,
+                        FontStretch.Normal, null, null, out _));
+
+                    // The face the provider names for this one has no glyph for it.
+                    Assert.False(collection.TryMatchCharacter(0xF0000, FontStyle.Normal, FontWeight.Normal,
+                        FontStretch.Normal, null, null, out _));
+                }
+
+                Assert.Equal(2, provider.CharacterMatchCount);
+            });
+        }
+
+        [Fact]
+        public void The_Requested_Family_Should_Answer_For_Its_Characters()
+        {
+            Run([("Fallback", FontStyle.Normal, FontWeight.Normal), ("Family", FontStyle.Normal, FontWeight.Normal)],
+                (collection, provider) =>
+                {
+                    Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal,
+                        FontStretch.Normal, "Family", null, out var match));
+
+                    Assert.Equal("Family", match.FontFamily.Name);
+                    Assert.Equal(0, provider.CharacterMatchCount);
+                });
+        }
+
+        [Fact]
+        public void A_Character_Match_Outside_The_Listed_Families_Should_Resolve()
+        {
+            // Platforms have fallback fonts no family request finds.
+            Run([("Hidden", FontStyle.Normal, FontWeight.Normal)], (collection, provider) =>
+            {
+                provider.HiddenFamily = "Hidden";
+
+                Assert.False(collection.TryGetGlyphTypeface("Hidden", FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, out var _));
                 Assert.True(collection.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
                     null, null, out var match));
                 Assert.True(collection.TryGetGlyphTypeface(match.FontFamily.Name, match.Style, match.Weight,
                     match.Stretch, out var glyphTypeface));
 
-                Assert.True(SfntFace.TryLoad(provider.Faces[0].FilePath!, 0, out var expected));
-
-                using (expected)
-                {
-                    Assert.True(ShareFontData(expected, glyphTypeface.FontMemory));
-                }
+                Assert.True(glyphTypeface.CharacterToGlyphMap.ContainsGlyph('A'));
             });
         }
 
@@ -308,7 +423,9 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         {
             public int MatchCount { get; private set; }
 
-            public SystemFontFace[] Faces => faces;
+            public int CharacterMatchCount { get; private set; }
+
+            public string? HiddenFamily { get; set; }
 
             /// <summary>
             /// Picks the face for a family and weight by its index; the first face of the family otherwise.
@@ -328,6 +445,14 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 [NotNullWhen(true)] out SystemFontFace? match)
             {
                 MatchCount++;
+
+                if (familyName == HiddenFamily)
+                {
+                    match = null;
+
+                    return false;
+                }
+
                 match = Match is null || faces.All(x => x.FamilyName != familyName) ?
                     faces.FirstOrDefault(x => x.FamilyName == familyName) :
                     faces[Match(familyName, weight)];
@@ -336,8 +461,10 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             }
 
             public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-                string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+                string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+                [NotNullWhen(true)] out SystemFontFace? match)
             {
+                CharacterMatchCount++;
                 match = faces[0];
 
                 return true;

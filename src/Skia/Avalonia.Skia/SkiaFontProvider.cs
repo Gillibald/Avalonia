@@ -37,14 +37,52 @@ namespace Avalonia.Skia
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             t_languageTagBuffer ??= new string[1];
             t_languageTagBuffer[0] = (culture ?? CultureInfo.CurrentUICulture).Name;
 
             using var fontStyle = CreateFontStyle(style, weight, stretch);
 
-            return TryCreateFace(_matcher.MatchCharacter(_fontManager, familyName, fontStyle, t_languageTagBuffer, codepoint), null, out match);
+            // Skia only searches the fallback families of Android, which come after the default family
+            // there. Without this a Latin letter is matched to a font of another script.
+            if (OperatingSystem.IsAndroid() &&
+                _fontManager.MatchFamily(SKTypeface.Default.FamilyName, fontStyle) is { } defaultTypeface &&
+                defaultTypeface.ContainsGlyph(codepoint))
+            {
+                return TryCreateFace(defaultTypeface, null, out match);
+            }
+
+            var typeface = _matcher.MatchCharacter(_fontManager, familyName, fontStyle, t_languageTagBuffer, codepoint);
+
+            // Skia's font manager for the browser does not match characters. It only has the few fonts
+            // that are built into Skia, so all of them can be searched.
+            if (typeface is null && OperatingSystem.IsBrowser())
+            {
+                typeface = FindFamilyWithCharacter(_fontManager, codepoint, fontStyle);
+            }
+
+            return TryCreateFace(typeface, null, out match);
+        }
+
+        /// <summary>
+        /// Finds the first installed family whose best face for the style has a glyph for the codepoint.
+        /// </summary>
+        internal static SKTypeface? FindFamilyWithCharacter(SKFontManager fontManager, int codepoint,
+            SKFontStyle fontStyle)
+        {
+            foreach (var familyName in fontManager.GetFontFamilies())
+            {
+                // A typeface without the glyph is not disposed, because Skia hands out the same instance
+                // to everyone who matches the family.
+                if (fontManager.MatchFamily(familyName, fontStyle) is { } typeface && typeface.ContainsGlyph(codepoint))
+                {
+                    return typeface;
+                }
+            }
+
+            return null;
         }
 
         public bool TryGetFamilyFaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)
@@ -88,6 +126,16 @@ namespace Avalonia.Skia
         {
             // SKFontManager.Default is shared by the process.
         }
+
+        /// <summary>
+        /// Gets the family name of a typeface, or an empty name if the family has none.
+        /// </summary>
+        /// <remarks>
+        /// Skia numbers the fallback families of Android, which have no name, as in "1d##fallback". Such a
+        /// name cannot be part of a font family URI, so the name in the font file has to be used instead.
+        /// </remarks>
+        internal static string GetReportedFamilyName(string familyName)
+            => familyName.EndsWith("##fallback", StringComparison.Ordinal) ? string.Empty : familyName;
 
         private static SKFontStyle CreateFontStyle(FontStyle style, FontWeight weight, FontStretch stretch)
             => new((SKFontStyleWeight)weight, (SKFontStyleWidth)stretch, style.ToSkia());
@@ -163,7 +211,7 @@ namespace Avalonia.Skia
             private readonly SKTypeface _typeface;
 
             public SkiaSystemFontFace(SKTypeface typeface)
-                : base(typeface.FamilyName, typeface.FontStyle.Slant.ToAvalonia(), (FontWeight)typeface.FontWeight,
+                : base(GetReportedFamilyName(typeface.FamilyName), typeface.FontStyle.Slant.ToAvalonia(), (FontWeight)typeface.FontWeight,
                     (FontStretch)typeface.FontWidth)
             {
                 _typeface = typeface;

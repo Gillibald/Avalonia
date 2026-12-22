@@ -23,6 +23,52 @@ namespace Avalonia.Skia.UnitTests.Media
                 Assert.True(provider.TryMatchFamily(name, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, out _)));
         }
 
+        [Theory]
+        [InlineData('A', true)]
+        [InlineData(0x10FFFF, false)]
+        public void Installed_Families_Should_Be_Searched_For_A_Character(int codepoint, bool isExpected)
+        {
+            var typeface = SkiaFontProvider.FindFamilyWithCharacter(SKFontManager.Default, codepoint, SKFontStyle.Normal);
+
+            Assert.Equal(isExpected, typeface is not null);
+            Assert.Equal(isExpected, typeface?.ContainsGlyph(codepoint) ?? false);
+        }
+
+        [Theory]
+        [InlineData("1d##fallback", "")]
+        [InlineData("Noto Sans", "Noto Sans")]
+        [InlineData("", "")]
+        public void Names_Skia_Makes_Up_For_Fallback_Families_Should_Not_Be_Reported(string name, string expected)
+        {
+            Assert.Equal(expected, SkiaFontProvider.GetReportedFamilyName(name));
+        }
+
+        [MacOSFact("macOS specific font")]
+        public void Requests_Without_An_Exact_Face_Should_Not_Break_The_System_Font()
+        {
+            const string systemFamily = ".AppleSystemUIFont";
+
+            var provider = new SkiaFontProvider();
+
+            foreach (var weight in new[] { FontWeight.Normal, FontWeight.Bold })
+            {
+                Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Italic, weight, FontStretch.Normal,
+                    out var italic));
+                Assert.Equal(FontStyle.Italic, italic.Style);
+                Assert.Equal(weight, italic.Weight);
+            }
+
+            // U+4E2D is not in the system font.
+            Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Italic, FontWeight.Bold, FontStretch.Normal,
+                systemFamily, null, default, out var fallback));
+            Assert.True(fallback.Weight >= FontWeight.Bold);
+            Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Normal, FontWeight.Normal, FontStretch.Expanded,
+                out _));
+            Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
+                out var upright));
+            Assert.Equal(FontStyle.Normal, upright.Style);
+        }
+
         [Fact]
         public void Should_Not_Match_An_Unknown_Family()
         {
