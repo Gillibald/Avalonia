@@ -88,6 +88,10 @@ namespace Avalonia.Media
         // underlying face the ownership flag flips on automatically.
         private readonly bool _ownsPlatformTypeface;
 
+        // Created on first use for a face that was loaded from font data.
+        private volatile IPlatformTypeface? _platformTypeface;
+        private readonly object _platformTypefaceLock = new();
+
         // Variation point this typeface is bound to. default(NormalizedVariationPosition)
         // for static fonts and for a default-instance source; non-default for variation clones
         // and for a source whose platform typeface is a named instance the platform applied.
@@ -162,8 +166,32 @@ namespace Avalonia.Media
         /// <param name="fontSimulations">The font simulations to apply, such as bold or oblique. The default is <see cref="FontSimulations.None"/>.</param>
         /// <exception cref="InvalidOperationException">Thrown if required font tables (e.g., 'maxp') cannot be loaded.</exception>
         public GlyphTypeface(IPlatformTypeface typeface, FontSimulations fontSimulations = FontSimulations.None)
+            : this(typeface, typeface, fontSimulations, typeface.FamilyName, typeface.Style, typeface.Weight)
         {
-            PlatformTypeface = typeface;
+        }
+
+        /// <summary>
+        /// Initializes a glyph typeface over font data. The render backend creates the platform
+        /// typeface from it when the first glyph is drawn.
+        /// </summary>
+        /// <param name="fontMemory">The font data, owned by the new instance.</param>
+        /// <param name="fontSimulations">The simulations to apply.</param>
+        /// <param name="platformFamilyName">The family name the platform lists the face under.</param>
+        /// <param name="platformStyle">The style the platform reports, or the requested one for a simulated slant.</param>
+        /// <param name="platformWeight">The weight the platform reports, or the requested one for a simulated bold.</param>
+        internal GlyphTypeface(IFontMemory fontMemory, FontSimulations fontSimulations, string platformFamilyName,
+            FontStyle platformStyle, FontWeight platformWeight)
+            : this(fontMemory, null, fontSimulations, platformFamilyName, platformStyle, platformWeight)
+        {
+        }
+
+        private GlyphTypeface(IFontMemory fontMemory, IPlatformTypeface? typeface, FontSimulations fontSimulations,
+            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight)
+        {
+            FontMemory = fontMemory;
+            _platformTypeface = typeface;
+            PlatformFamilyName = platformFamilyName;
+            PlatformStyle = platformStyle;
 
             // This is the default-instance constructor — the resulting typeface owns its
             // platform typeface and represents the unvaried design point.
@@ -288,14 +316,27 @@ namespace Avalonia.Media
             // created from a font stream reports the design values, so a simulation reports Bold and
             // a slanted style.
             Weight = (fontSimulations & FontSimulations.Bold) != 0 ?
-                (typeface.Weight >= FontWeight.SemiBold ? typeface.Weight : FontWeight.Bold) :
+                (platformWeight >= FontWeight.SemiBold ? platformWeight : FontWeight.Bold) :
                 fontWeight;
+
+            // Cooper Black and Lucida Calligraphy are designed bold and slanted without declaring it,
+            // which the platform knows. A face loaded from font data carries no platform simulation, so
+            // what the platform reports is the design.
+            if (typeface is null && platformWeight >= FontWeight.SemiBold && Weight < FontWeight.SemiBold)
+            {
+                Weight = platformWeight;
+            }
 
             var style = GetFontStyle(_hasOs2Table ? _os2Table : null, headTable, postTable);
 
             Style = (fontSimulations & FontSimulations.Oblique) != 0 ?
-                (typeface.Style != FontStyle.Normal ? typeface.Style : FontStyle.Italic) :
+                (platformStyle != FontStyle.Normal ? platformStyle : FontStyle.Italic) :
                 style;
+
+            if (typeface is null && Style == FontStyle.Normal)
+            {
+                Style = platformStyle;
+            }
 
             var stretch = GetFontStretch(_hasOs2Table ? _os2Table : null);
 
@@ -393,14 +434,14 @@ namespace Avalonia.Media
 
             if (_fvarTable is not null)
             {
-                var position = typeface.VariationPosition;
+                var position = typeface?.VariationPosition ?? default;
                 var instanceIndex = -1;
 
                 // DirectWrite and fontconfig answer a weight or stretch request on a variable font
                 // with a named instance applied inside the typeface, whose tables still describe the
                 // default instance. Read at the default, they would shape, measure and outline other
                 // glyphs than the platform draws.
-                if (position.IsDefault && typeface is IPlatformVariableInstance { MayBeNamedInstance: true } instance)
+                if (position.IsDefault && fontMemory is IPlatformVariableInstance { MayBeNamedInstance: true } instance)
                 {
                     instanceIndex = FindPlatformNamedInstance(instance, fontWeight, stretch);
 
@@ -482,7 +523,7 @@ namespace Avalonia.Media
         /// materializes its own variation-aware shaper).
         /// </para>
         /// </remarks>
-        private GlyphTypeface(GlyphTypeface source, IPlatformTypeface platformTypeface, NormalizedVariationPosition variation)
+        private GlyphTypeface(GlyphTypeface source, IPlatformTypeface? platformTypeface, NormalizedVariationPosition variation)
         {
             _sourceTypeface = source;
 
@@ -490,9 +531,13 @@ namespace Avalonia.Media
             // instance. With the default no-op IPlatformTypeface.WithVariation override
             // the source's platform typeface is returned unchanged, so clones share —
             // and skip platform-typeface disposal.
-            _ownsPlatformTypeface = !ReferenceEquals(platformTypeface, source.PlatformTypeface);
+            _ownsPlatformTypeface = platformTypeface is not null &&
+                                    !ReferenceEquals(platformTypeface, source._platformTypeface);
 
-            PlatformTypeface = platformTypeface;
+            FontMemory = source.FontMemory;
+            _platformTypeface = platformTypeface;
+            PlatformFamilyName = source.PlatformFamilyName;
+            PlatformStyle = source.PlatformStyle;
             _variationPosition = variation;
 
             // Reference-share all parsed tables.
@@ -836,6 +881,32 @@ namespace Avalonia.Media
                     typeface.FamilyName,
                     fontSimulations,
                     ex);
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Creates a glyph typeface over font data and takes ownership of the data, which is disposed
+        /// when the font cannot be read.
+        /// </summary>
+        internal static GlyphTypeface? TryCreate(IFontMemory fontMemory, FontSimulations fontSimulations,
+            string platformFamilyName, FontStyle platformStyle, FontWeight platformWeight)
+        {
+            try
+            {
+                return new GlyphTypeface(fontMemory, fontSimulations, platformFamilyName, platformStyle, platformWeight);
+            }
+            catch (Exception ex)
+            {
+                Logger.TryGet(LogEventLevel.Warning, LogArea.Fonts)?.Log(
+                    null,
+                    "Could not create glyph typeface from the font data of {FamilyName} with simulations {Simulations}: {Exception}",
+                    platformFamilyName,
+                    fontSimulations,
+                    ex);
+
+                fontMemory.Dispose();
 
                 return null;
             }
@@ -1231,7 +1302,44 @@ namespace Avalonia.Media
         /// <summary>
         /// Gets the platform-specific typeface associated with this font.
         /// </summary>
-        public IPlatformTypeface PlatformTypeface { get; }
+        public IPlatformTypeface PlatformTypeface => _platformTypeface ?? GetOrCreatePlatformTypeface();
+
+        /// <summary>
+        /// Gets the font data the tables of this glyph typeface are read from.
+        /// </summary>
+        internal IFontMemory FontMemory { get; }
+
+        /// <summary>
+        /// Gets the family name the platform lists the face under, which can differ from the one in
+        /// its font file.
+        /// </summary>
+        internal string PlatformFamilyName { get; }
+
+        /// <summary>
+        /// Gets the style the platform reports for the face, which can be slanted when its font file
+        /// does not say so.
+        /// </summary>
+        internal FontStyle PlatformStyle { get; }
+
+        private IPlatformTypeface GetOrCreatePlatformTypeface()
+        {
+            // A variation draws with the platform typeface of its source.
+            if (_sourceTypeface is not null)
+            {
+                return _sourceTypeface.PlatformTypeface;
+            }
+
+            lock (_platformTypefaceLock)
+            {
+                if (_isDisposed)
+                {
+                    throw new ObjectDisposedException(nameof(GlyphTypeface));
+                }
+
+                return _platformTypeface ??= AvaloniaLocator.Current.GetRequiredService<IPlatformRenderInterface>()
+                    .CreateTypeface(this);
+            }
+        }
 
         /// <summary>
         /// Gets the typeface information used by the text shaper for this font.
@@ -2005,7 +2113,7 @@ namespace Avalonia.Media
         /// </summary>
         private GlyphTypeface CreateVariation(NormalizedVariationPosition variation)
         {
-            var platformVariation = PlatformTypeface.WithVariation(variation);
+            var platformVariation = _platformTypeface?.WithVariation(variation);
             return new GlyphTypeface(this, platformVariation, variation);
         }
 
@@ -2201,7 +2309,12 @@ namespace Avalonia.Media
             // the cloned platform typeface is released here.
             if (_ownsPlatformTypeface)
             {
-                PlatformTypeface.Dispose();
+                _platformTypeface?.Dispose();
+            }
+
+            if (_sourceTypeface is null && !ReferenceEquals(FontMemory, _platformTypeface))
+            {
+                FontMemory.Dispose();
             }
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Avalonia.Media;
+using Avalonia.Media.Fonts;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Metal;
@@ -76,6 +77,44 @@ namespace Avalonia.Skia
         public IGeometryImpl CreateCombinedGeometry(GeometryCombineMode combineMode, IGeometryImpl g1, IGeometryImpl g2)
         {
             return CombinedGeometryImpl.ForceCreate(combineMode, g1, g2);
+        }
+
+        public IPlatformTypeface CreateTypeface(GlyphTypeface glyphTypeface)
+        {
+            switch (glyphTypeface.FontMemory)
+            {
+                case SfntFace face:
+                    return new SkiaTypeface(CreateSKTypeface(face), glyphTypeface.FontSimulations, FontSimulations.None,
+                        glyphTypeface.Style, glyphTypeface.Weight, glyphTypeface.Stretch);
+
+                default:
+                    throw new InvalidOperationException("The glyph typeface has no font data Skia can draw from.");
+            }
+        }
+
+        private static unsafe SKTypeface CreateSKTypeface(SfntFace source)
+        {
+            // Skia reads the font data for as long as it uses the typeface, so the release callback
+            // holds a reference to it.
+            var face = source.Clone();
+
+            if (!face.TryGetFontFileData(out var data, out var faceIndex))
+            {
+                face.Dispose();
+
+                throw new InvalidOperationException("The font data has been disposed.");
+            }
+
+            var handle = data.Pin();
+
+            using var skData = SKData.Create((IntPtr)handle.Pointer, data.Length, (_, _) =>
+            {
+                handle.Dispose();
+                face.Dispose();
+            });
+
+            return SKTypeface.FromData(skData, faceIndex) ??
+                throw new InvalidOperationException("Skia could not create a typeface from the font data.");
         }
 
         public IGeometryImpl BuildGlyphRunGeometry(GlyphRun glyphRun)

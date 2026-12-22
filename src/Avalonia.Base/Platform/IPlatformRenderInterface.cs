@@ -178,6 +178,13 @@ namespace Avalonia.Platform
         IGlyphRunImpl CreateGlyphRun(GlyphTypeface glyphTypeface, double fontRenderingEmSize, IReadOnlyList<GlyphInfo> glyphInfos, Point baselineOrigin);
 
         /// <summary>
+        /// Creates the typeface the backend draws the glyphs of a glyph typeface with.
+        /// </summary>
+        /// <param name="glyphTypeface">The glyph typeface, which owns the result.</param>
+        /// <returns>The platform typeface.</returns>
+        IPlatformTypeface CreateTypeface(GlyphTypeface glyphTypeface);
+
+        /// <summary>
         /// Creates a backend-specific object using a low-level API graphics context
         /// </summary>
         /// <param name="graphicsApiContext">An underlying low-level graphics context (e. g. wrapped OpenGL context, Vulkan device, D3DDevice, etc)</param>
