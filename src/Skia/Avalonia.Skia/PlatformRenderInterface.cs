@@ -95,7 +95,7 @@ namespace Avalonia.Skia
             }
         }
 
-        private static unsafe SKTypeface CreateSKTypeface(SfntFace source)
+        private static SKTypeface CreateSKTypeface(SfntFace source)
         {
             // Skia reads the font data for as long as it uses the typeface, so the release callback
             // holds a reference to it.
@@ -108,16 +108,37 @@ namespace Avalonia.Skia
                 throw new InvalidOperationException("The font data has been disposed.");
             }
 
+            if (CreateSKTypeface(data, faceIndex, face) is { } typeface)
+            {
+                return typeface;
+            }
+
+            // On macOS Skia creates a typeface only for the first face of a collection file. A copy of
+            // the face's tables is a font file of its own.
+            if (source.TryCreateStandaloneFontData(out var standalone) &&
+                CreateSKTypeface(standalone, 0, null) is { } standaloneTypeface)
+            {
+                return standaloneTypeface;
+            }
+
+            throw new InvalidOperationException("Skia could not create a typeface from the font data.");
+        }
+
+        /// <summary>
+        /// Creates a typeface that reads the font data in place. The owner is disposed when Skia no longer
+        /// uses the data, also if it creates no typeface.
+        /// </summary>
+        private static unsafe SKTypeface? CreateSKTypeface(ReadOnlyMemory<byte> data, int faceIndex, IDisposable? owner)
+        {
             var handle = data.Pin();
 
             using var skData = SKData.Create((IntPtr)handle.Pointer, data.Length, (_, _) =>
             {
                 handle.Dispose();
-                face.Dispose();
+                owner?.Dispose();
             });
 
-            return SKTypeface.FromData(skData, faceIndex) ??
-                throw new InvalidOperationException("Skia could not create a typeface from the font data.");
+            return SKTypeface.FromData(skData, faceIndex);
         }
 
         public IGeometryImpl BuildGlyphRunGeometry(GlyphRun glyphRun)
