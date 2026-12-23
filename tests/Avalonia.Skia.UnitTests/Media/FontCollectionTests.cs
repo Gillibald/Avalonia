@@ -33,7 +33,7 @@ namespace Avalonia.Skia.UnitTests.Media
                 Assert.True(fontCollection.TryGetGlyphTypeface("Arial", FontStyle.Normal, FontWeight.ExtraBlack, FontStretch.Normal, out var glyphTypeface));
 
                 Assert.Equal(FontSimulations.Bold, glyphTypeface.FontSimulations);
-                Assert.Equal(FontWeight.ExtraBlack, glyphTypeface.Weight);
+                Assert.Equal(FontWeight.Black, glyphTypeface.Weight);
 
                 Assert.True(fontCollection.GlyphTypefaceCache.TryGetValue("Arial", out var glyphTypefaces));
 

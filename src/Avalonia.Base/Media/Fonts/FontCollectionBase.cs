@@ -37,7 +37,7 @@ namespace Avalonia.Media.Fonts
         private readonly IAssetLoader _assetLoader;
 
         private readonly record struct SimulatedVariantKey(GlyphTypeface Source, FontSimulations Simulations,
-            FontStyle Style, FontWeight Weight);
+            FontStyle Style);
 
         private readonly record struct ScriptFallbackKey(Script Script, string? CultureName);
 
@@ -616,7 +616,7 @@ namespace Avalonia.Media.Fonts
 
             if (sharedMemory is not null)
             {
-                return TryGetOrAddSimulatedVariant(glyphTypeface, sharedMemory, fontSimulations, style, weight,
+                return TryGetOrAddSimulatedVariant(glyphTypeface, sharedMemory, fontSimulations, style,
                     out syntheticGlyphTypeface);
             }
 
@@ -683,15 +683,16 @@ namespace Avalonia.Media.Fonts
         /// Gets the simulated variant of a face with shared font data, or creates it over the same data.
         /// </summary>
         private bool TryGetOrAddSimulatedVariant(GlyphTypeface source, ISharedFontMemory sharedMemory,
-            FontSimulations simulations, FontStyle style, FontWeight weight,
+            FontSimulations simulations, FontStyle style,
             [NotNullWhen(true)] out GlyphTypeface? variant)
         {
-            if (source.VariationSettings is not null && (simulations & FontSimulations.Bold) == 0)
-            {
-                weight = source.Weight;
-            }
+            // The bold simulation has one strength, so the weight does not depend on the request: SemiBold
+            // and Black get the same variant. A face that is heavier than Bold by design keeps its weight.
+            var weight = (simulations & FontSimulations.Bold) != 0 && source.Weight < FontWeight.Bold ?
+                FontWeight.Bold :
+                source.Weight;
 
-            var key = new SimulatedVariantKey(source, simulations, style, weight);
+            var key = new SimulatedVariantKey(source, simulations, style);
 
             if (_simulatedVariants.TryGetValue(key, out variant))
             {

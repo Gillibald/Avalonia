@@ -54,6 +54,35 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         }
 
         [Fact]
+        public void Simulated_Bold_Should_Be_One_Face_That_Reports_Bold()
+        {
+            Run([("Family", FontStyle.Normal, FontWeight.Normal)], (collection, _) =>
+            {
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.SemiBold,
+                    FontStretch.Normal, out var semiBold));
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.Black,
+                    FontStretch.Normal, out var black));
+
+                Assert.Equal(FontSimulations.Bold, semiBold.FontSimulations);
+                Assert.Equal(FontWeight.Bold, semiBold.Weight);
+                Assert.Same(semiBold, black);
+            });
+        }
+
+        [Fact]
+        public void Simulated_Bold_Should_Not_Report_Less_Than_The_Design()
+        {
+            Run([("Family", FontStyle.Normal, FontWeight.Black)], (collection, _) =>
+            {
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.ExtraBlack,
+                    FontStretch.Normal, out var glyphTypeface));
+
+                Assert.Equal(FontSimulations.Bold, glyphTypeface.FontSimulations);
+                Assert.Equal(FontWeight.Black, glyphTypeface.Weight);
+            });
+        }
+
+        [Fact]
         public void Should_Keep_Families_Apart_That_Share_A_Name_In_Their_Font_File()
         {
             // The optical sizes of a font are families of their own.
