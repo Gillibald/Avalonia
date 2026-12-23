@@ -168,6 +168,33 @@ public class HarfBuzzTextShaperTests
         }
     }
 
+    [Theory]
+    [InlineData(9)]
+    [InlineData(24)]
+    public void ShapeText_TrakWithoutStat_AppliesNoTracking(double fontSize)
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            using var stream = new StandardAssetLoader().Open(new Uri(s_TrakTestFontUri));
+            using var copy = new System.IO.MemoryStream();
+            stream.CopyTo(copy);
+
+            var data = copy.ToArray();
+            var statRecord = data.AsSpan().IndexOf("STAT"u8);
+            Assert.InRange(statRecord, 12, 300);
+
+            // An unknown tag that keeps the table directory sorted.
+            "STAX"u8.CopyTo(data.AsSpan(statRecord));
+
+            var typeface = new GlyphTypeface(UnmanagedFontMemory.LoadFromStream(new System.IO.MemoryStream(data)));
+
+            var result = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, fontSize));
+
+            Assert.True(typeface.TryGetHorizontalGlyphAdvance(typeface.CharacterToGlyphMap['a'], out var designAdvance));
+            Assert.Equal(designAdvance * fontSize / typeface.Metrics.DesignEmHeight, result[0].GlyphAdvance, 6);
+        }
+    }
+
     [Fact]
     public void ShapeText_AlternatingSizes_KeepsTrackingPerSize()
     {
