@@ -45,6 +45,10 @@ namespace Avalonia.Media.Fonts
         // name and properties the match was returned with, if the provider does not know the name.
         private readonly ConcurrentDictionary<(string FamilyName, FontCollectionKey Key), GlyphTypeface> _matchedFaces = new();
 
+        // The properties of the face the provider has for a family request, without simulations. Text in a
+        // style its fallback font lacks would otherwise ask again for every character.
+        private readonly ConcurrentDictionary<(string FamilyName, FontCollectionKey Key), FontCollectionKey?> _familyFaceKeys = new();
+
         public SystemFontCollection(Uri key, ISystemFontProvider provider)
         {
             _key = key ?? throw new ArgumentNullException(nameof(key));
@@ -332,7 +336,7 @@ namespace Avalonia.Media.Fonts
             // Platforms look for the character first and can return the regular face of a family that has
             // a bold one. A family can also have a bold face without the character, so it is checked.
             // A symbol font the text did not ask for must not answer for a letter.
-            if (GetKey(face) != properties && !string.IsNullOrEmpty(face.FamilyName) &&
+            if (HasCloserFamilyFace(face, properties) &&
                 TryGetFamilyGlyphTypeface(face.FamilyName, properties, out var glyphTypeface) &&
                 glyphTypeface.CharacterToGlyphMap.ContainsGlyph(key.Codepoint, allowSymbolAlias: false))
             {
@@ -354,6 +358,38 @@ namespace Avalonia.Media.Fonts
             match = new CharacterMatchCache.Match(GetMatchedFamily(familyName), glyphTypeface);
 
             return true;
+        }
+
+        /// <summary>
+        /// Gets whether the family of a face matched for a character has a face closer to the request.
+        /// </summary>
+        /// <remarks>
+        /// A family request can find another design, such as the display size of PingFang UI instead of its
+        /// text size, so a face that is no closer does not replace the matched one.
+        /// </remarks>
+        private bool HasCloserFamilyFace(SystemFontFace face, FontCollectionKey requestedKey)
+        {
+            var faceKey = new FontCollectionKey(face.Style, face.Weight, face.Stretch);
+
+            if (faceKey == requestedKey || string.IsNullOrEmpty(face.FamilyName))
+            {
+                return false;
+            }
+
+            var request = (face.FamilyName, requestedKey);
+
+            if (!_familyFaceKeys.TryGetValue(request, out var familyKey))
+            {
+                familyKey = _provider.TryMatchFamily(face.FamilyName, requestedKey.Style, requestedKey.Weight,
+                    requestedKey.Stretch, out var familyFace) ?
+                    new FontCollectionKey(familyFace.Style, familyFace.Weight, familyFace.Stretch) :
+                    null;
+
+                _familyFaceKeys.TryAdd(request, familyKey);
+            }
+
+            return familyKey is { } closest &&
+                   KeyDistance(closest, requestedKey) < KeyDistance(faceKey, requestedKey);
         }
 
         private FontFamily GetMatchedFamily(string familyName)

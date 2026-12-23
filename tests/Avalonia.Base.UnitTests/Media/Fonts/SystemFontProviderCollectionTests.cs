@@ -295,6 +295,30 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             });
         }
 
+        [Theory]
+        [InlineData(FontStyle.Italic, FontWeight.Normal)]
+        [InlineData(FontStyle.Normal, FontWeight.Black)]
+        public void A_Character_Match_Should_Not_Be_Replaced_By_A_Face_That_Is_No_Closer(FontStyle style,
+            FontWeight weight)
+        {
+            // PingFang UI has a text and a display design under one name.
+            RunFiles(2, files =>
+            [
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[0], 0),
+                new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, files[1], 0),
+            ], (collection, provider) =>
+            {
+                provider.Match = (_, _) => 1;
+
+                Assert.True(((FontCollectionBase)collection).TryMatchCharacter('A', style, weight,
+                    FontStretch.Normal, null, null, Script.Unknown, false, out _, out var matched));
+                Assert.True(collection.TryGetGlyphTypeface("Family", style, weight, FontStretch.Normal,
+                    out var named));
+
+                Assert.False(ShareFontData(matched!.FontMemory, named.FontMemory));
+            });
+        }
+
         [Fact]
         public void The_Provider_Should_Be_Asked_Once_For_A_Character()
         {

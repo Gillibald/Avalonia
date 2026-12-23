@@ -738,7 +738,7 @@ namespace Avalonia.Media.Fonts
             return glyphTypeface != null;
         }
 
-        private static int KeyDistance(FontCollectionKey a, FontCollectionKey b)
+        private protected static int KeyDistance(FontCollectionKey a, FontCollectionKey b)
         {
             var weightDelta = (int)a.Weight - (int)b.Weight;
 

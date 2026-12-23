@@ -79,17 +79,21 @@ namespace Avalonia.Skia
         }
 
         /// <summary>
-        /// Gets the nearest weight an alias has a face for. The serif and the monospaced font lack some of the
-        /// light and heavy weights the other system fonts have.
+        /// Gets the nearest weight an alias has a face for. The faces are at the hundreds, the serif font has
+        /// none below 400, and the monospaced font none below 300 or above 800.
         /// </summary>
         private static int GetAliasWeight(string alias, int weight)
         {
-            var hasAllWeights = !alias.EndsWith("Serif", StringComparison.OrdinalIgnoreCase) &&
-                                !alias.EndsWith("Monospaced", StringComparison.OrdinalIgnoreCase);
-
             weight = (weight + 50) / 100 * 100;
 
-            return hasAllWeights ? Math.Clamp(weight, 100, 900) : Math.Clamp(weight, 400, 800);
+            if (alias.EndsWith("Serif", StringComparison.OrdinalIgnoreCase))
+            {
+                return Math.Clamp(weight, 400, 900);
+            }
+
+            return alias.EndsWith("Monospaced", StringComparison.OrdinalIgnoreCase) ?
+                Math.Clamp(weight, 300, 800) :
+                Math.Clamp(weight, 100, 900);
         }
 
         private static bool IsAlias(string familyName)
