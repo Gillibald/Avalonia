@@ -11,7 +11,8 @@ using Xunit;
 namespace Avalonia.Skia.UnitTests.Media
 {
     /// <summary>
-    /// Where sbix images land. The expected positions follow the OpenType sbix chapter and CoreText: the image's lower left corner sits at
+    /// Where sbix images land and what the records that refer to another glyph draw. The expected
+    /// positions follow the OpenType sbix chapter and CoreText: the image's lower left corner sits at
     /// the glyph's side bearing and the bottom of its outline box, moved by the record's origin offsets.
     /// </summary>
     public class SbixPlacementTests
@@ -71,6 +72,68 @@ namespace Avalonia.Skia.UnitTests.Media
             AssertPlacement(typeface, glyph, 3, -2);
         }
 
+        [Theory]
+        [InlineData("flip", true)]
+        [InlineData("dupe", false)]
+        public void A_Reference_Draws_The_Other_Glyphs_Image_At_Its_Own_Outline(string type, bool mirrored)
+        {
+            using var scope = TextTestApplication.Enter();
+
+            var font = LoadInter(out var probe);
+            var target = probe.CharacterToGlyphMap['H'];
+            var glyph = probe.CharacterToGlyphMap['g'];
+            var (bearing, yMin) = GetOutlineCorner(font, glyph);
+
+            // CoreText takes the origin offsets of the record that holds the image and ignores those
+            // of the record that refers to it.
+            var typeface = WithRecords(font, probe,
+                (target, Png(5, 3)), (glyph, Reference(type, target, 9, 9)));
+
+            Assert.True(typeface.BitmapSource!.HasGlyphImage(glyph), "the reference has no image");
+
+            var placement = AssertPlacement(typeface, glyph, bearing + 5, yMin + 3);
+
+            // The image is red on the left half and blue on the right half.
+            Assert.Equal(mirrored ? SKColors.Blue : SKColors.Red, PixelAt(placement.Bitmap, 1, 1));
+            Assert.Equal(mirrored ? SKColors.Red : SKColors.Blue, PixelAt(placement.Bitmap, ImageWidth - 2, 1));
+        }
+
+        [Fact]
+        public void A_Mirrored_Glyph_Leaves_The_Image_It_Refers_To_As_It_Is()
+        {
+            using var scope = TextTestApplication.Enter();
+
+            var font = LoadInter(out var probe);
+            var target = probe.CharacterToGlyphMap['H'];
+            var glyph = probe.CharacterToGlyphMap['g'];
+
+            var typeface = WithRecords(font, probe,
+                (target, Png(0, 0)), (glyph, Reference("flip", target, 0, 0)));
+
+            Assert.True(TryPlace(typeface, glyph, out _));
+            Assert.True(TryPlace(typeface, target, out var placement));
+            Assert.Equal(SKColors.Red, PixelAt(placement.Bitmap, 1, 1));
+        }
+
+        [Theory]
+        [InlineData("flip", "flip")]
+        [InlineData("flip", "dupe")]
+        [InlineData("dupe", "flip")]
+        public void A_Reference_To_A_Reference_Has_No_Image(string outer, string inner)
+        {
+            using var scope = TextTestApplication.Enter();
+
+            var font = LoadInter(out var probe);
+            var target = probe.CharacterToGlyphMap['H'];
+            var middle = probe.CharacterToGlyphMap['g'];
+            var glyph = probe.CharacterToGlyphMap['j'];
+
+            var typeface = WithRecords(font, probe, (target, Png(0, 0)),
+                (middle, Reference(inner, target, 0, 0)), (glyph, Reference(outer, middle, 0, 0)));
+
+            Assert.False(TryPlace(typeface, glyph, out _));
+        }
+
         private static BitmapGlyphPlacement AssertPlacement(GlyphTypeface typeface, ushort glyph, float left, float bottom)
         {
             Assert.True(TryPlace(typeface, glyph, out var placement), "the glyph has no image");
@@ -93,6 +156,13 @@ namespace Avalonia.Skia.UnitTests.Media
             var source = typeface.BitmapSource!;
 
             return source.TryGetPlacement(source.SelectStrike(Ppem), glyph, new SkiaBitmapGlyphDecoder(), out placement);
+        }
+
+        private static SKColor PixelAt(DecodedGlyphBitmap bitmap, int x, int y)
+        {
+            var i = (y * bitmap.Width + x) * 4;
+
+            return new SKColor(bitmap.Bgra[i + 2], bitmap.Bgra[i + 1], bitmap.Bgra[i], bitmap.Bgra[i + 3]);
         }
 
         private static SyntheticFont LoadInter(out GlyphTypeface probe)
@@ -154,6 +224,9 @@ namespace Avalonia.Skia.UnitTests.Media
 
             return new BigEndianBuffer().Int16(offsetX).Int16(offsetY).Tag("png ").Bytes(data.ToArray()).ToArray();
         }
+
+        private static byte[] Reference(string type, ushort target, short offsetX, short offsetY)
+            => new BigEndianBuffer().Int16(offsetX).Int16(offsetY).Tag(type).UInt16(target).ToArray();
 
         private static GlyphTypeface WithRecords(SyntheticFont font, GlyphTypeface probe,
             params (ushort Glyph, byte[] Record)[] records)
