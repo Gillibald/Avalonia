@@ -512,58 +512,94 @@ namespace Avalonia.Media.Fonts
                     length = 2;
                 }
 
-                var textLength = length;
+                var font = CreateFontForCharacter(baseFont, characters, length, length, localeName);
 
-                if (presentation != CharacterPresentation.Default)
+                // The selector changes the answer for some characters without another form too: with
+                // Helvetica as the base font, a digit followed by U+FE0E gets Lucida Grande. It is only
+                // added when the font picked without it has the wrong kind of glyphs.
+                if (presentation != CharacterPresentation.Default &&
+                    (font == IntPtr.Zero || HasColorGlyphs(font) != (presentation == CharacterPresentation.Emoji)))
                 {
-                    characters[textLength++] = presentation == CharacterPresentation.Emoji ? '\uFE0F' : '\uFE0E';
+                    characters[length] = presentation == CharacterPresentation.Emoji ? '\uFE0F' : '\uFE0E';
+
+                    var preferred = CreateFontForCharacter(baseFont, characters, length, length + 1, localeName);
+
+                    if (preferred != IntPtr.Zero)
+                    {
+                        if (font != IntPtr.Zero)
+                        {
+                            CTNative.CFRelease(font);
+                        }
+
+                        font = preferred;
+                    }
                 }
 
-                var cfText = CTNative.CFStringCreateWithCharacters(IntPtr.Zero, characters, textLength);
-
-                if (cfText == IntPtr.Zero)
+                if (font == IntPtr.Zero)
                 {
                     return IntPtr.Zero;
                 }
 
                 try
                 {
-                    var matchedFont = CreateFontForString(baseFont, cfText, textLength, localeName);
-
-                    if (matchedFont == IntPtr.Zero)
-                    {
-                        return IntPtr.Zero;
-                    }
-
-                    try
-                    {
-                        // CTFontCreateForString answers with the base font when nothing covers the
-                        // codepoint, or with the system's last-resort font, which maps every
-                        // codepoint to a placeholder glyph naming its block; only a font with real
-                        // coverage counts as a match.
-                        var glyphs = stackalloc ushort[2];
-
-                        if (!CTNative.CTFontGetGlyphsForCharacters(matchedFont, characters, glyphs, length) ||
-                            glyphs[0] == 0 || IsLastResort(matchedFont))
-                        {
-                            return IntPtr.Zero;
-                        }
-
-                        return CTNative.CTFontCopyFontDescriptor(matchedFont);
-                    }
-                    finally
-                    {
-                        CTNative.CFRelease(matchedFont);
-                    }
+                    return CTNative.CTFontCopyFontDescriptor(font);
                 }
                 finally
                 {
-                    CTNative.CFRelease(cfText);
+                    CTNative.CFRelease(font);
                 }
             }
             finally
             {
                 CTNative.CFRelease(baseFont);
+            }
+        }
+
+        private static bool HasColorGlyphs(IntPtr font)
+            => (CTNative.CTFontGetSymbolicTraits(font) & CTNative.TraitColorGlyphs) != 0;
+
+        /// <summary>
+        /// Creates the font the system cascade picks for the text, or zero when it does not have the
+        /// character in the first <paramref name="length"/> code units.
+        /// </summary>
+        private IntPtr CreateFontForCharacter(IntPtr baseFont, char* characters, nint length, nint textLength,
+            string localeName)
+        {
+            var cfText = CTNative.CFStringCreateWithCharacters(IntPtr.Zero, characters, textLength);
+
+            if (cfText == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+
+            try
+            {
+                var font = CreateFontForString(baseFont, cfText, textLength, localeName);
+
+                if (font == IntPtr.Zero)
+                {
+                    return IntPtr.Zero;
+                }
+
+                // CTFontCreateForString answers with the base font when nothing covers the
+                // codepoint, or with the system's last-resort font, which maps every
+                // codepoint to a placeholder glyph naming its block; only a font with real
+                // coverage counts as a match.
+                var glyphs = stackalloc ushort[2];
+
+                if (!CTNative.CTFontGetGlyphsForCharacters(font, characters, glyphs, length) ||
+                    glyphs[0] == 0 || IsLastResort(font))
+                {
+                    CTNative.CFRelease(font);
+
+                    return IntPtr.Zero;
+                }
+
+                return font;
+            }
+            finally
+            {
+                CTNative.CFRelease(cfText);
             }
         }
 

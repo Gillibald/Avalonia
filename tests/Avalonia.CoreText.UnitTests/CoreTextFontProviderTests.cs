@@ -131,16 +131,33 @@ namespace Avalonia.CoreText.UnitTests
         {
             using var provider = new CoreTextFontProvider();
 
+            // The collection holds two families, "Apple Color Emoji" and the hidden ".Apple Color Emoji UI".
+            const string emojiFile = "Apple Color Emoji.ttc";
+
             // U+231A WATCH is an emoji by default, U+2600 BLACK SUN WITH RAYS a text symbol.
             foreach (var codepoint in new[] { 0x231A, 0x2600 })
             {
                 Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
                     FontStretch.Normal, null, null, CharacterPresentation.Emoji, out var emoji));
-                Assert.Equal("Apple Color Emoji", emoji.FamilyName);
+                Assert.Equal(emojiFile, Path.GetFileName(emoji.FilePath));
 
                 Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
                     FontStretch.Normal, null, null, CharacterPresentation.Text, out var text));
-                Assert.NotEqual("Apple Color Emoji", text.FamilyName);
+                Assert.NotEqual(emojiFile, Path.GetFileName(text.FilePath));
+            }
+        }
+
+        [MacOSFact]
+        public void Text_Presentation_Should_Keep_A_Family_That_Has_The_Character()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            // DIGIT ONE and COPYRIGHT SIGN can be followed by a variation selector and are in Helvetica.
+            foreach (var codepoint in new[] { 0x0031, 0x00A9 })
+            {
+                Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, "Helvetica", null, CharacterPresentation.Text, out var match));
+                Assert.Equal("Helvetica", match.FamilyName);
             }
         }
 

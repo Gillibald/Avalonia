@@ -17,6 +17,7 @@ namespace Avalonia.Media.Fonts
         public const nint FontUIFontSystem = 2;
 
         public const int TraitItalic = 1 << 0;
+        public const uint TraitColorGlyphs = 1 << 13;
 
         private const nint NumberSInt32Type = 3;
         private const nint NumberFloat64Type = 6;
@@ -198,6 +199,9 @@ namespace Avalonia.Media.Fonts
 
         [LibraryImport(CoreTextLibrary)]
         public static partial IntPtr CTFontCopyPostScriptName(IntPtr font);
+
+        [LibraryImport(CoreTextLibrary)]
+        public static partial uint CTFontGetSymbolicTraits(IntPtr font);
 
         [LibraryImport(CoreTextLibrary)]
         [return: MarshalAs(UnmanagedType.U1)]
