@@ -20,7 +20,7 @@ namespace Avalonia.Platform
     /// platform indexes them natively. The provider is owned and disposed by the font collection
     /// constructed over it.
     /// </remarks>
-    [Unstable]
+    [Unstable, NotClientImplementable]
     public interface ISystemFontProvider : IDisposable
     {
         /// <summary>
