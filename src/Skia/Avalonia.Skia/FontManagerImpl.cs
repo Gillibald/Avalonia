@@ -17,6 +17,8 @@ namespace Avalonia.Skia
 {
     internal class FontManagerImpl : IFontManagerImpl
     {
+        private readonly AppleSystemFontMatcher _matcher = new();
+
         private SKFontManager _skFontManager = SKFontManager.Default;
 
         public string GetDefaultFontFamilyName()
@@ -91,7 +93,7 @@ namespace Avalonia.Skia
             t_languageTagBuffer ??= new string[1];
             t_languageTagBuffer[0] = culture.Name;
 
-            skTypeface = _skFontManager.MatchCharacter(string.IsNullOrEmpty(familyName) ? null : familyName, skFontStyle, t_languageTagBuffer, codepoint);
+            skTypeface = _matcher.MatchCharacter(_skFontManager, familyName, skFontStyle, t_languageTagBuffer, codepoint);
 
             return skTypeface != null;
         }
@@ -103,7 +105,7 @@ namespace Avalonia.Skia
 
             var fontStyle = new SKFontStyle((SKFontStyleWeight)weight, (SKFontStyleWidth)stretch, style.ToSkia());
 
-            var skTypeface = _skFontManager.MatchFamily(familyName, fontStyle);
+            var skTypeface = _matcher.MatchFamily(_skFontManager, familyName, fontStyle);
 
             if (skTypeface is null)
             {
