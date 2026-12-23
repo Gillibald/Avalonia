@@ -162,6 +162,20 @@ namespace Avalonia.CoreText.UnitTests
         }
 
         [MacOSFact]
+        public void Text_Presentation_Should_Not_Change_The_Match_Of_A_Character_Without_A_Text_Form()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            // U+1F600 GRINNING FACE is only in the emoji font.
+            Assert.True(provider.TryMatchCharacter(0x1F600, FontStyle.Normal, FontWeight.Normal,
+                FontStretch.Normal, "Helvetica", null, CharacterPresentation.Default, out var expected));
+            Assert.True(provider.TryMatchCharacter(0x1F600, FontStyle.Normal, FontWeight.Normal,
+                FontStretch.Normal, "Helvetica", null, CharacterPresentation.Text, out var match));
+
+            Assert.Equal((expected.FilePath, expected.FaceIndex), (match.FilePath, match.FaceIndex));
+        }
+
+        [MacOSFact]
         public void Should_Match_Characters_Across_Locales_With_One_Provider()
         {
             using var provider = new CoreTextFontProvider();

@@ -524,14 +524,16 @@ namespace Avalonia.Media.Fonts
 
                     var preferred = CreateFontForCharacter(baseFont, characters, length, length + 1, localeName);
 
+                    // A character without the requested form keeps the first answer.
+                    if (font == IntPtr.Zero || (preferred != IntPtr.Zero &&
+                        HasColorGlyphs(preferred) == (presentation == CharacterPresentation.Emoji)))
+                    {
+                        (font, preferred) = (preferred, font);
+                    }
+
                     if (preferred != IntPtr.Zero)
                     {
-                        if (font != IntPtr.Zero)
-                        {
-                            CTNative.CFRelease(font);
-                        }
-
-                        font = preferred;
+                        CTNative.CFRelease(preferred);
                     }
                 }
 
