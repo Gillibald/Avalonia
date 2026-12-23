@@ -133,6 +133,11 @@ namespace Avalonia.Media.Fonts.Tables.Name
                 return null;
             }
 
+            return Load(table);
+        }
+
+        public static NameTable? Load(ReadOnlyMemory<byte> table)
+        {
             try
             {
                 var reader = new BigEndianBinaryReader(table.Span);

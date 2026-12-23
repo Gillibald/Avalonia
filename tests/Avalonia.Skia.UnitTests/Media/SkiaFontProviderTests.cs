@@ -46,6 +46,29 @@ namespace Avalonia.Skia.UnitTests.Media
             Assert.Equal(expected, SkiaFontProvider.GetReportedFamilyName(name));
         }
 
+        [MacOSFact("macOS specific font")]
+        public void Italic_Requests_Should_Not_Break_The_System_Font()
+        {
+            const string systemFamily = ".AppleSystemUIFont";
+
+            var provider = new SkiaFontProvider();
+
+            foreach (var weight in new[] { FontWeight.Normal, FontWeight.Bold })
+            {
+                Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Italic, weight, FontStretch.Normal,
+                    out var italic));
+                Assert.Equal(FontStyle.Italic, italic.Style);
+                Assert.Equal(weight, italic.Weight);
+            }
+
+            // U+4E2D is not in the system font.
+            Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Italic, FontWeight.Bold, FontStretch.Normal,
+                systemFamily, null, default, out _));
+            Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
+                out var upright));
+            Assert.Equal(FontStyle.Normal, upright.Style);
+        }
+
         [Fact]
         public void Should_Not_Match_An_Unknown_Family()
         {

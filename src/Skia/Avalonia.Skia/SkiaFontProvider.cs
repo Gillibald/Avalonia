@@ -20,6 +20,7 @@ namespace Avalonia.Skia
         [ThreadStatic] private static string[]? t_languageTagBuffer;
 
         private readonly SKFontManager _fontManager = SKFontManager.Default;
+        private readonly AppleSystemFontMatcher _matcher = new();
 
         public bool TryGetDefaultFontFace([NotNullWhen(true)] out SystemFontFace? face)
             => TryMatchFamily(SKTypeface.Default.FamilyName, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
@@ -32,7 +33,7 @@ namespace Avalonia.Skia
         {
             using var fontStyle = CreateFontStyle(style, weight, stretch);
 
-            return TryCreateFace(_fontManager.MatchFamily(familyName, fontStyle), familyName, out match);
+            return TryCreateFace(_matcher.MatchFamily(_fontManager, familyName, fontStyle), familyName, out match);
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
@@ -53,7 +54,8 @@ namespace Avalonia.Skia
                 return TryCreateFace(defaultTypeface, null, out match);
             }
 
-            var typeface = _fontManager.MatchCharacter(string.IsNullOrEmpty(familyName) ? null : familyName,
+            var typeface = _fontManager.MatchCharacter(
+                _matcher.GetCharacterMatchFamilyName(_fontManager, familyName, fontStyle),
                 fontStyle, t_languageTagBuffer, codepoint);
 
             // Skia's font manager for the browser does not match characters. It only has the few fonts
