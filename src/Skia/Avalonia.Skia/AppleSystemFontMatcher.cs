@@ -10,13 +10,14 @@ using SkiaSharp;
 namespace Avalonia.Skia
 {
     /// <summary>
-    /// Matches families for the font managers without the slanted requests macOS cannot answer.
+    /// Matches the system fonts of macOS by the family names inside their font files.
     /// </summary>
     /// <remarks>
     /// The names that start with .AppleSystemUIFont are aliases of the system fonts. CoreText finds no
-    /// font for a slanted request with such a name, and from then on it finds none for any request with
-    /// that name in the process. The family name inside the font file, such as .SF NS, does not have
-    /// this problem and also leads to the italic faces.
+    /// font for a request with such a name that no face fits exactly, such as most italic ones, and
+    /// from then on it finds none for any request with that name in the process. The family name
+    /// inside the font file, such as .SF NS, gives the nearest face instead. Typefaces matched by an
+    /// alias can also have the alias in their PostScript name, which no instance of the font has.
     /// </remarks>
     internal sealed class AppleSystemFontMatcher
     {
@@ -27,10 +28,10 @@ namespace Avalonia.Skia
         /// <summary>
         /// Gets the typeface of a family that fits the style best.
         /// </summary>
-        /// <returns>The typeface, upright if the system font has no slanted one, or <c>null</c> for an unknown family.</returns>
+        /// <returns>The typeface, or <c>null</c> for an unknown family.</returns>
         public SKTypeface? MatchFamily(SKFontManager fontManager, string familyName, SKFontStyle fontStyle)
         {
-            if (!IsSlantedAliasRequest(familyName, fontStyle))
+            if (!IsAlias(familyName))
             {
                 return fontManager.MatchFamily(familyName, fontStyle);
             }
@@ -41,23 +42,21 @@ namespace Avalonia.Skia
                 return typeface;
             }
 
-            using var upright = new SKFontStyle(fontStyle.Weight, fontStyle.Width, SKFontStyleSlant.Upright);
-
-            return fontManager.MatchFamily(familyName, upright);
+            return MatchRegularFace(fontManager, familyName);
         }
 
         /// <summary>
-        /// Gets the family name to pass to a character match with the style.
+        /// Gets the family name to pass to a character match.
         /// </summary>
         /// <returns>The name, or <c>null</c> to match the character without a family.</returns>
-        public string? GetCharacterMatchFamilyName(SKFontManager fontManager, string? familyName, SKFontStyle fontStyle)
+        public string? GetCharacterMatchFamilyName(SKFontManager fontManager, string? familyName)
         {
             if (string.IsNullOrEmpty(familyName))
             {
                 return null;
             }
 
-            if (!IsSlantedAliasRequest(familyName, fontStyle))
+            if (!IsAlias(familyName))
             {
                 return familyName;
             }
@@ -65,11 +64,14 @@ namespace Avalonia.Skia
             return TryGetFamilyName(fontManager, familyName, out var designedName) ? designedName : null;
         }
 
-        private static bool IsSlantedAliasRequest(string familyName, SKFontStyle fontStyle)
-            => OperatingSystem.IsMacOS() && fontStyle.Slant != SKFontStyleSlant.Upright && IsAlias(familyName);
-
         private static bool IsAlias(string familyName)
-            => familyName.StartsWith(AliasPrefix, StringComparison.OrdinalIgnoreCase);
+            => OperatingSystem.IsMacOS() && familyName.StartsWith(AliasPrefix, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Gets the regular face, the only one every alias is known to have.
+        /// </summary>
+        private static SKTypeface? MatchRegularFace(SKFontManager fontManager, string alias)
+            => fontManager.MatchFamily(alias, SKFontStyle.Normal);
 
         private bool TryGetFamilyName(SKFontManager fontManager, string alias,
             [NotNullWhen(true)] out string? familyName)
@@ -81,7 +83,7 @@ namespace Avalonia.Skia
 
             // The typeface is not disposed: SkiaSharp hands out the same wrapper for a native typeface
             // it already wraps, which a platform typeface can still be using.
-            var typeface = fontManager.MatchFamily(alias, SKFontStyle.Normal);
+            var typeface = MatchRegularFace(fontManager, alias);
 
             if (typeface is null || !typeface.TryGetTableData(NameTable.Tag, out var table) || table is null)
             {
