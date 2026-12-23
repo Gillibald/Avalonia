@@ -124,6 +124,24 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         }
 
         [Fact]
+        public void Instance_The_Provider_Reports_Too_Light_Should_Not_Be_Emboldened()
+        {
+            var file = CreateFile(InterVariableUri);
+
+            // CoreText reports the weight 400 for the bold italic instance of the system font.
+            var provider = new InstanceProvider("Test Variable", (style, weight) =>
+                new SystemFontFace("Test Variable", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, file, 0,
+                    variationSettings: FontVariationSettings.Parse($"wght={(int)weight}")));
+
+            var collection = new SystemFontCollection(FontManager.SystemFontsKey, provider);
+
+            var bold = Get(collection, "Test Variable", FontStyle.Normal, FontWeight.Bold);
+
+            Assert.Equal(FontWeight.Bold, bold.Weight);
+            Assert.Equal(FontSimulations.None, bold.FontSimulations);
+        }
+
+        [Fact]
         public void Family_Name_Selects_The_Optical_Size()
         {
             var file = CreateFile(InterVariableUri);
