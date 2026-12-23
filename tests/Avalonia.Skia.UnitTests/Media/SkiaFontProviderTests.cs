@@ -26,6 +26,26 @@ namespace Avalonia.Skia.UnitTests.Media
                 Assert.True(provider.TryMatchFamily(name, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, out _)));
         }
 
+        [Theory]
+        [InlineData('A', true)]
+        [InlineData(0x10FFFF, false)]
+        public void Installed_Families_Should_Be_Searched_For_A_Character(int codepoint, bool isExpected)
+        {
+            var typeface = SkiaFontProvider.FindFamilyWithCharacter(SKFontManager.Default, codepoint, SKFontStyle.Normal);
+
+            Assert.Equal(isExpected, typeface is not null);
+            Assert.Equal(isExpected, typeface?.ContainsGlyph(codepoint) ?? false);
+        }
+
+        [Theory]
+        [InlineData("1d##fallback", "")]
+        [InlineData("Noto Sans", "Noto Sans")]
+        [InlineData("", "")]
+        public void Names_Skia_Makes_Up_For_Fallback_Families_Should_Not_Be_Reported(string name, string expected)
+        {
+            Assert.Equal(expected, SkiaFontProvider.GetReportedFamilyName(name));
+        }
+
         [Fact]
         public void Should_Not_Match_An_Unknown_Family()
         {

@@ -373,7 +373,11 @@ namespace Avalonia.Media.Fonts
             // weight of the matched face: Apple's Skia font has a wght axis from 0.48 to 3.2.
             if (glyphTypeface.VariationAxes.Count > 0 && glyphTypeface.ToFontCollectionKey().StyleEquals(faceKey))
             {
-                glyphTypeface = ResolveFromFace(glyphTypeface, requestedKey);
+                // A family can be condensed by design, such as sans-serif-condensed on Android, which is an
+                // instance of Roboto. A request without a stretch must not widen it.
+                glyphTypeface = ResolveFromFace(glyphTypeface, requestedKey.Stretch == FontStretch.Normal ?
+                    requestedKey with { Stretch = faceKey.Stretch } :
+                    requestedKey);
             }
             else if (glyphTypeface.VariationAxes.Count > 0)
             {

@@ -20,6 +20,9 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
         private const string InterFontUri =
             "resm:Avalonia.Base.UnitTests.Assets.Inter-Regular.ttf?assembly=Avalonia.Base.UnitTests";
 
+        private const string BlankFontUri =
+            "resm:Avalonia.Base.UnitTests.Assets.AdobeBlank2VF.ttf?assembly=Avalonia.Base.UnitTests";
+
         [Fact]
         public void Should_Load_A_Described_Face()
         {
@@ -65,6 +68,30 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
                 Assert.Equal(FontSimulations.None, glyphTypeface.FontSimulations);
                 Assert.Equal(FontWeight.Bold, glyphTypeface.Weight);
                 Assert.Equal(FontStyle.Oblique, glyphTypeface.Style);
+            });
+        }
+
+        [Theory]
+        [InlineData(FontStretch.Normal, FontStretch.Condensed)]
+        [InlineData(FontStretch.Expanded, FontStretch.Expanded)]
+        public void A_Condensed_Family_Should_Only_Change_Its_Width_On_Request(FontStretch requested, FontStretch expected)
+        {
+            RunFiles(1, files =>
+            {
+                using (var source = SfntFaceTestHelper.OpenAsset(BlankFontUri))
+                using (var target = File.Create(files[0]))
+                {
+                    source.CopyTo(target);
+                }
+
+                return [new SystemFontFace("Family", FontStyle.Normal, FontWeight.Normal, FontStretch.Condensed, files[0], 0,
+                    variationSettings: new FontVariationSettings([new FontVariation(OpenTypeTag.Parse("wdth"), 75)]))];
+            }, (collection, _) =>
+            {
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.Normal, requested,
+                    out var glyphTypeface));
+
+                Assert.Equal(expected, glyphTypeface.Stretch);
             });
         }
 
