@@ -82,7 +82,7 @@ namespace Avalonia.Media.Fonts
             // The "sans-serif" alias resolves through the user's fontconfig configuration to the
             // distribution's default UI font (DejaVu Sans, Noto Sans, Cantarell, Ubuntu, ...).
             return TryMatch(SansSerif, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                codepoint: 0, culture: null, out face);
+                codepoint: 0, culture: null, CharacterPresentation.Default, out face);
         }
 
         public IReadOnlyList<string> GetFontFamilyNames()
@@ -147,11 +147,13 @@ namespace Avalonia.Media.Fonts
                 return false;
             }
 
-            return TryMatch(familyName, style, weight, stretch, codepoint: 0, culture: null, out match);
+            return TryMatch(familyName, style, weight, stretch, codepoint: 0, culture: null,
+                CharacterPresentation.Default, out match);
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
 
@@ -160,8 +162,21 @@ namespace Avalonia.Media.Fonts
                 return false;
             }
 
-            return TryMatch(string.IsNullOrEmpty(familyName) ? null : familyName, style, weight, stretch,
-                codepoint, culture, out match);
+            if (string.IsNullOrEmpty(familyName))
+            {
+                familyName = null;
+            }
+
+            // Fontconfig ranks the color of a font above its characters, so the best font of the preferred
+            // kind can lack the character.
+            if (presentation != CharacterPresentation.Default &&
+                TryMatch(familyName, style, weight, stretch, codepoint, culture, presentation, out match))
+            {
+                return true;
+            }
+
+            return TryMatch(familyName, style, weight, stretch, codepoint, culture, CharacterPresentation.Default,
+                out match);
         }
 
         public bool TryGetFamilyFaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)
@@ -275,7 +290,8 @@ namespace Avalonia.Media.Fonts
         }
 
         private bool TryMatch(string? familyName, FontStyle style, FontWeight weight, FontStretch stretch,
-            int codepoint, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            int codepoint, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
 
@@ -309,6 +325,11 @@ namespace Avalonia.Media.Fonts
                     {
                         FcNative.FcPatternAddString(pattern, FcNative.Lang, GetLang(culture!.Name));
                     }
+                }
+
+                if (presentation != CharacterPresentation.Default)
+                {
+                    FcNative.FcPatternAddBool(pattern, FcNative.Color, presentation == CharacterPresentation.Emoji ? 1 : 0);
                 }
 
                 FcNative.FcConfigSubstitute(config, pattern, FcNative.FcMatchPattern);

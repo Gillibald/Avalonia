@@ -33,10 +33,13 @@ namespace Avalonia.Skia.UnitTests.Media
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
-            return GetInner().TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match) ||
-                   _skiaFontProvider.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match);
+            return GetInner().TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture,
+                       presentation, out match) ||
+                   _skiaFontProvider.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture,
+                       presentation, out match);
         }
 
         public bool TryGetFamilyFaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)

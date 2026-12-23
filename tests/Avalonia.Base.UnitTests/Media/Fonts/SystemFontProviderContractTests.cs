@@ -56,7 +56,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             using var provider = CreateProvider();
 
             Assert.True(provider.TryMatchCharacter(KnownCodepoint, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, null, out var match));
+                FontStretch.Normal, null, null, CharacterPresentation.Default, out var match));
 
             Assert.False(string.IsNullOrEmpty(match.FamilyName));
         }

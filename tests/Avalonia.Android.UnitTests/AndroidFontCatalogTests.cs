@@ -35,7 +35,7 @@ namespace Avalonia.Android.UnitTests
             var cultureInfo = culture is null ? null : CultureInfo.GetCultureInfo(culture);
 
             return catalog.TryMatchCharacter(codepoint, FontStyle.Normal, weight, FontStretch.Normal, familyName,
-                cultureInfo, out var match)
+                cultureInfo, CharacterPresentation.Default, out var match)
                 ? match
                 : null;
         }
@@ -418,6 +418,33 @@ namespace Avalonia.Android.UnitTests
             // Emoji presentation codepoints prefer the emoji family wherever it is listed.
             Assert.Equal("EmojiPair.ttc#1", Describe(MatchCharacter(catalog, 0x1F600)));
             Assert.Equal("EmojiPair.ttc#1", Describe(MatchCharacter(catalog, 0x1F1E9)));
+        }
+
+        [Fact]
+        public void Requested_Presentation_Wins_Over_File_Order()
+        {
+            var emojiFirst = FromXml(
+                "<family name=\"sans-serif\"><font>NotoMono-Regular.ttf</font></family>" +
+                "<family lang=\"und-Zsye\"><font index=\"1\">EmojiPair.ttc</font></family>" +
+                "<family><font>Inter-Bold.ttf</font></family>");
+            var textFirst = FromXml(
+                "<family name=\"sans-serif\"><font>NotoMono-Regular.ttf</font></family>" +
+                "<family><font>Inter-Bold.ttf</font></family>" +
+                "<family lang=\"und-Zsye\"><font index=\"1\">EmojiPair.ttc</font></family>");
+
+            Assert.Equal("Inter-Bold.ttf#0", Describe(Match(emojiFirst, 0x2764, CharacterPresentation.Text)));
+            Assert.Equal("EmojiPair.ttc#1", Describe(Match(textFirst, 0x2764, CharacterPresentation.Emoji)));
+
+            // Only the emoji font has this one.
+            Assert.Equal("EmojiPair.ttc#1", Describe(Match(textFirst, 0x1F600, CharacterPresentation.Text)));
+
+            static SystemFontFace Match(AndroidFontCatalog catalog, int codepoint, CharacterPresentation presentation)
+            {
+                Assert.True(catalog.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, CultureInfo.InvariantCulture, presentation, out var match));
+
+                return match;
+            }
         }
 
         [Fact]

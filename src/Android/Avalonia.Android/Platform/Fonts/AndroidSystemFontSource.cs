@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using Avalonia.Platform;
 
 namespace Avalonia.Android.Platform.Fonts
 {
@@ -29,7 +30,7 @@ namespace Avalonia.Android.Platform.Fonts
         /// <param name="languageTags">Comma-separated language tags, or an empty string.</param>
         /// <param name="font">The font the platform chose. The platform answers even when no
         /// font covers the codepoint, so callers verify coverage.</param>
-        public abstract bool TryMatch(string familyName, int codepoint, int weight, bool italic, string languageTags,
+        public abstract bool TryMatch(string familyName, int codepoint, CharacterPresentation presentation, int weight, bool italic, string languageTags,
             [NotNullWhen(true)] out AndroidSystemFont? font);
 
         public virtual void Dispose()

@@ -136,7 +136,7 @@ namespace Avalonia.Base.UnitTests.Media
                 => GetInner().TryMatchFamily(familyName, style, weight, stretch, out match);
 
             public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight,
-                FontStretch stretch, string? familyName, CultureInfo? culture,
+                FontStretch stretch, string? familyName, CultureInfo? culture, CharacterPresentation presentation,
                 [NotNullWhen(true)] out SystemFontFace? match)
             {
                 match = null;

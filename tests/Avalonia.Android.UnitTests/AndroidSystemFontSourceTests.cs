@@ -50,7 +50,7 @@ namespace Avalonia.Android.UnitTests
             string culture = "")
         {
             return catalog.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, familyName,
-                CultureInfo.GetCultureInfo(culture), out var match)
+                CultureInfo.GetCultureInfo(culture), CharacterPresentation.Default, out var match)
                 ? match
                 : null;
         }
@@ -382,7 +382,7 @@ namespace Avalonia.Android.UnitTests
                 return Fonts;
             }
 
-            public override bool TryMatch(string familyName, int codepoint, int weight, bool italic, string languageTags,
+            public override bool TryMatch(string familyName, int codepoint, CharacterPresentation presentation, int weight, bool italic, string languageTags,
                 [NotNullWhen(true)] out AndroidSystemFont? font)
             {
                 Calls.Add((familyName, codepoint, weight, italic, languageTags));

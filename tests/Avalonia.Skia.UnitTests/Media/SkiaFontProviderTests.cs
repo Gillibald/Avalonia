@@ -195,7 +195,7 @@ namespace Avalonia.Skia.UnitTests.Media
             using var provider = new SkiaFontProvider();
 
             Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var match));
+                null, null, CharacterPresentation.Default, out var match));
 
             Assert.True(match.TryOpenFontMemory(out var fontMemory));
 

@@ -18,6 +18,10 @@ namespace Avalonia.Media.Fonts
         private const string EnglishLocaleName = "en-us";
         private const string FallbackFamilyName = "Segoe UI";
 
+        // The families Windows draws symbols with, as text and as emoji.
+        private const string SymbolFamilyName = "Segoe UI Symbol";
+        private const string EmojiFamilyName = "Segoe UI Emoji";
+
         private readonly object _lock = new();
         private bool _initialized;
         private bool _disposed;
@@ -177,9 +181,86 @@ namespace Avalonia.Media.Fonts
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
+
+            if (!TryMapCharacter(codepoint, style, weight, stretch, familyName, culture, out var font))
+            {
+                return false;
+            }
+
+            try
+            {
+                // The system fallback ignores variation selectors and answers with the emoji font for
+                // most symbols, also for those that are text by default.
+                if (presentation != CharacterPresentation.Default &&
+                    IsColorFont(font) != (presentation == CharacterPresentation.Emoji) &&
+                    TryMapCharacter(codepoint, style, weight, stretch,
+                        presentation == CharacterPresentation.Emoji ? EmojiFamilyName : SymbolFamilyName, culture,
+                        out var preferred))
+                {
+                    if (IsColorFont(preferred) == (presentation == CharacterPresentation.Emoji))
+                    {
+                        (font, preferred) = (preferred, font);
+                    }
+
+                    preferred.Dispose();
+                }
+
+                // Fallback answers with an algorithmically simulated font when the requested style is
+                // not designed; descriptors are designed faces only.
+                if (font.Simulations != DWriteNative.FontSimulationsNone)
+                {
+                    void* familyPtr = null;
+
+                    if (font.GetFontFamily(&familyPtr) != 0)
+                    {
+                        return false;
+                    }
+
+                    using var family = MicroComRuntime.CreateProxyFor<IDWriteFontFamily>((IntPtr)familyPtr, true);
+                    using var designedFont = FindDesignedFont(family, weight, stretch, style, codepoint);
+
+                    match = designedFont is null ? null : CreateFontFace(designedFont, familyName: null);
+
+                    return match != null;
+                }
+
+                match = CreateFontFace(font, familyName: null);
+
+                return match != null;
+            }
+            finally
+            {
+                font.Dispose();
+            }
+        }
+
+        private static bool IsColorFont(IDWriteFont font)
+        {
+            void* facePtr = null;
+
+            if (font.CreateFontFace(&facePtr) != 0)
+            {
+                return false;
+            }
+
+            using var face = MicroComRuntime.CreateProxyFor<IDWriteFontFace>((IntPtr)facePtr, true);
+            using var face2 = face.QueryInterface<IDWriteFontFace2>();
+
+            return face2.IsColorFont() != 0;
+        }
+
+        /// <summary>
+        /// Gets the font of <paramref name="familyName"/> if it has the character, otherwise the one the
+        /// system fallback picks.
+        /// </summary>
+        private bool TryMapCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
+            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out IDWriteFont? font)
+        {
+            font = null;
 
             if (codepoint <= 0 || codepoint > 0x10FFFF || !TryGetSystemFonts(out var systemFonts) ||
                 _fontFallback is not { } fontFallback)
@@ -231,30 +312,9 @@ namespace Avalonia.Media.Fonts
                 return false;
             }
 
-            using var font = MicroComRuntime.CreateProxyFor<IDWriteFont>((IntPtr)mappedFontPtr, true);
+            font = MicroComRuntime.CreateProxyFor<IDWriteFont>((IntPtr)mappedFontPtr, true);
 
-            // Fallback answers with an algorithmically simulated font when the requested style is
-            // not designed; descriptors are designed faces only.
-            if (font.Simulations != DWriteNative.FontSimulationsNone)
-            {
-                void* familyPtr = null;
-
-                if (font.GetFontFamily(&familyPtr) != 0)
-                {
-                    return false;
-                }
-
-                using var family = MicroComRuntime.CreateProxyFor<IDWriteFontFamily>((IntPtr)familyPtr, true);
-                using var designedFont = FindDesignedFont(family, weight, stretch, style, codepoint);
-
-                match = designedFont is null ? null : CreateFontFace(designedFont, familyName: null);
-
-                return match != null;
-            }
-
-            match = CreateFontFace(font, familyName: null);
-
-            return match != null;
+            return true;
         }
 
         /// <summary>

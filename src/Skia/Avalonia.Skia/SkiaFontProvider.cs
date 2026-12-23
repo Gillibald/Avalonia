@@ -36,7 +36,8 @@ namespace Avalonia.Skia
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             t_languageTagBuffer ??= new string[1];
             t_languageTagBuffer[0] = (culture ?? CultureInfo.CurrentUICulture).Name;

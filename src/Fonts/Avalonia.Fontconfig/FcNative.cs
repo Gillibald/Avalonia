@@ -25,6 +25,7 @@ namespace Avalonia.Media.Fonts
         public const string Lang = "lang";
         public const string PostScriptName = "postscriptname";
         public const string Variable = "variable";
+        public const string Color = "color";
         public const string Embolden = "embolden";
         public const string Matrix = "matrix";
 
@@ -71,6 +72,9 @@ namespace Avalonia.Media.Fonts
 
         [LibraryImport(FontconfigLibrary, StringMarshalling = StringMarshalling.Utf8)]
         public static partial int FcPatternAddInteger(IntPtr pattern, string @object, int value);
+
+        [LibraryImport(FontconfigLibrary, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int FcPatternAddBool(IntPtr pattern, string @object, int value);
 
         [LibraryImport(FontconfigLibrary, StringMarshalling = StringMarshalling.Utf8)]
         public static partial int FcPatternAddCharSet(IntPtr pattern, string @object, IntPtr charSet);

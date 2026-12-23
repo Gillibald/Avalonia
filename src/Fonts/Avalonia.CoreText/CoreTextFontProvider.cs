@@ -245,7 +245,8 @@ namespace Avalonia.Media.Fonts
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
 
@@ -272,7 +273,8 @@ namespace Avalonia.Media.Fonts
                     return false;
                 }
 
-                matchedDescriptor = MatchCharacterCore(codepoint, style, weight, stretch, familyName, localeName);
+                matchedDescriptor = MatchCharacterCore(codepoint, style, weight, stretch, familyName, localeName,
+                    presentation);
             }
 
             if (matchedDescriptor == IntPtr.Zero)
@@ -482,7 +484,7 @@ namespace Avalonia.Media.Fonts
         /// descriptor, or zero when nothing real covers it. Runs under the provider lock.
         /// </summary>
         private IntPtr MatchCharacterCore(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, string localeName)
+            string? familyName, string localeName, CharacterPresentation presentation)
         {
             var baseFont = CreateBaseFont(familyName, style, weight, stretch);
 
@@ -493,8 +495,8 @@ namespace Avalonia.Media.Fonts
 
             try
             {
-                // The codepoint's UTF-16 form, at most one surrogate pair.
-                var characters = stackalloc char[2];
+                // The codepoint's UTF-16 form, at most one surrogate pair, and the variation selector.
+                var characters = stackalloc char[3];
                 nint length;
 
                 if (codepoint <= char.MaxValue)
@@ -510,7 +512,14 @@ namespace Avalonia.Media.Fonts
                     length = 2;
                 }
 
-                var cfText = CTNative.CFStringCreateWithCharacters(IntPtr.Zero, characters, length);
+                var textLength = length;
+
+                if (presentation != CharacterPresentation.Default)
+                {
+                    characters[textLength++] = presentation == CharacterPresentation.Emoji ? '\uFE0F' : '\uFE0E';
+                }
+
+                var cfText = CTNative.CFStringCreateWithCharacters(IntPtr.Zero, characters, textLength);
 
                 if (cfText == IntPtr.Zero)
                 {
@@ -519,7 +528,7 @@ namespace Avalonia.Media.Fonts
 
                 try
                 {
-                    var matchedFont = CreateFontForString(baseFont, cfText, length, localeName);
+                    var matchedFont = CreateFontForString(baseFont, cfText, textLength, localeName);
 
                     if (matchedFont == IntPtr.Zero)
                     {

@@ -45,7 +45,7 @@ namespace Avalonia.DirectWrite.UnitTests
                 FontStretch.Normal, out _), "Mongolian Baiti is not installed.");
 
             Assert.True(provider.TryMatchCharacter(0x1820, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
-                null, null, out var match));
+                null, null, CharacterPresentation.Default, out var match));
 
             Assert.Equal("Mongolian Baiti", match.FamilyName);
             Assert.Equal(FontWeight.Normal, match.Weight);

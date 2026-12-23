@@ -34,8 +34,9 @@ namespace Avalonia.UnitTests
             => GetInner().TryMatchFamily(familyName, style, weight, stretch, out match);
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
-            => GetInner().TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match);
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
+            => GetInner().TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, presentation, out match);
 
         public bool TryGetFamilyFaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)
             => GetInner().TryGetFamilyFaces(familyName, out faces);

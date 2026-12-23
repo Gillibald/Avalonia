@@ -87,13 +87,43 @@ namespace Avalonia.Fontconfig.UnitTests
             using var provider = new FontconfigFontProvider();
 
             Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var match));
+                null, null, CharacterPresentation.Default, out var match));
             Assert.True(File.Exists(match.FilePath));
 
             // Plane-16 private-use codepoints are not covered by any installed font; the charset
             // verification must reject the matcher's unconditional fallback.
             Assert.False(provider.TryMatchCharacter(0x10FF00, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, null, out _));
+                FontStretch.Normal, null, null, CharacterPresentation.Default, out _));
+        }
+
+        [LinuxFact]
+        public void Should_Prefer_The_Requested_Presentation()
+        {
+            using var provider = new FontconfigFontProvider();
+
+            // U+26A1 HIGH VOLTAGE SIGN is an emoji by default and also in text fonts such as DejaVu Sans.
+            Assert.True(provider.TryMatchCharacter(0x26A1, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
+                null, null, CharacterPresentation.Emoji, out var emoji));
+
+            Assert.SkipUnless(HasColorGlyphs(emoji), "No color emoji font is installed.");
+
+            Assert.True(provider.TryMatchCharacter(0x26A1, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
+                null, null, CharacterPresentation.Text, out var text));
+            Assert.False(HasColorGlyphs(text));
+
+            // No color font has this letter, which must not keep it from being matched.
+            Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
+                null, null, CharacterPresentation.Emoji, out _));
+
+            static bool HasColorGlyphs(SystemFontFace face)
+            {
+                Assert.True(face.TryOpenFontMemory(out var memory));
+
+                using (memory)
+                {
+                    return new[] { "COLR", "CBDT", "sbix" }.Any(x => memory.TryGetTable(OpenTypeTag.Parse(x), out _));
+                }
+            }
         }
 
         [LinuxFact]
@@ -175,7 +205,7 @@ namespace Avalonia.Fontconfig.UnitTests
                         CheckDesignedStyle(match, $"family {family} {style} {weight}", mismatches);
                     }
 
-                    if (provider.TryMatchCharacter('a', style, weight, FontStretch.Normal, family, null, out match))
+                    if (provider.TryMatchCharacter('a', style, weight, FontStretch.Normal, family, null, CharacterPresentation.Default, out match))
                     {
                         CheckDesignedStyle(match, $"character in {family} {style} {weight}", mismatches);
                     }

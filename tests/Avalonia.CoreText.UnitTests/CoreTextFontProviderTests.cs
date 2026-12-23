@@ -113,17 +113,35 @@ namespace Avalonia.CoreText.UnitTests
             using var provider = new CoreTextFontProvider();
 
             Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var match));
+                null, null, CharacterPresentation.Default, out var match));
             Assert.True(File.Exists(match.FilePath));
 
             // CJK fallback finds a font that can display the codepoint.
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var cjkMatch));
+                null, null, CharacterPresentation.Default, out var cjkMatch));
             Assert.True(File.Exists(cjkMatch.FilePath));
 
             // Plane-16 private-use codepoints have no coverage anywhere.
             Assert.False(provider.TryMatchCharacter(0x10FF00, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, null, out _));
+                FontStretch.Normal, null, null, CharacterPresentation.Default, out _));
+        }
+
+        [MacOSFact]
+        public void Should_Prefer_The_Requested_Presentation()
+        {
+            using var provider = new CoreTextFontProvider();
+
+            // U+231A WATCH is an emoji by default, U+2600 BLACK SUN WITH RAYS a text symbol.
+            foreach (var codepoint in new[] { 0x231A, 0x2600 })
+            {
+                Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, null, CharacterPresentation.Emoji, out var emoji));
+                Assert.Equal("Apple Color Emoji", emoji.FamilyName);
+
+                Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, null, CharacterPresentation.Text, out var text));
+                Assert.NotEqual("Apple Color Emoji", text.FamilyName);
+            }
         }
 
         [MacOSFact]
@@ -135,17 +153,17 @@ namespace Avalonia.CoreText.UnitTests
             // different fonts, which is not asserted). The second call exercises the cached
             // language swap.
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, CultureInfo.GetCultureInfo("ja-JP"), out var japaneseMatch));
+                FontStretch.Normal, null, CultureInfo.GetCultureInfo("ja-JP"), CharacterPresentation.Default, out var japaneseMatch));
             Assert.True(File.Exists(japaneseMatch.FilePath));
 
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, CultureInfo.GetCultureInfo("zh-TW"), out var chineseMatch));
+                FontStretch.Normal, null, CultureInfo.GetCultureInfo("zh-TW"), CharacterPresentation.Default, out var chineseMatch));
             Assert.True(File.Exists(chineseMatch.FilePath));
 
             // A lone surrogate is not a valid codepoint; the match may miss or resolve to a
             // replacement, but it must not throw.
             provider.TryMatchCharacter(0xD800, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out _);
+                null, null, CharacterPresentation.Default, out _);
         }
 
         [MacOSFact]
@@ -159,7 +177,7 @@ namespace Avalonia.CoreText.UnitTests
             foreach (var culture in new[] { "zh-Hans", "zh-Hant", "zh-HK", "ja-JP" })
             {
                 Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), out var match));
+                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), CharacterPresentation.Default, out var match));
                 Assert.True(match.TryOpenFontMemory(out var fontMemory));
 
                 var glyphTypeface = new GlyphTypeface(fontMemory);
@@ -181,7 +199,7 @@ namespace Avalonia.CoreText.UnitTests
             foreach (var culture in new[] { "zh-Hans", "zh-Hant", "zh-HK", "ja-JP", "ko-KR", "en-US" })
             {
                 Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), out var match), culture);
+                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), CharacterPresentation.Default, out var match), culture);
                 Assert.True(match.TryOpenFontMemory(out var fontMemory), culture);
 
                 var glyphTypeface = new GlyphTypeface(fontMemory);
@@ -207,7 +225,7 @@ namespace Avalonia.CoreText.UnitTests
             foreach (var culture in new[] { "zh-Hans", "zh-Hant", "zh-HK" })
             {
                 Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), out var match), culture);
+                    FontStretch.Normal, null, CultureInfo.GetCultureInfo(culture), CharacterPresentation.Default, out var match), culture);
 
                 Assert.StartsWith(".PingFangUI", match.PostScriptName);
             }

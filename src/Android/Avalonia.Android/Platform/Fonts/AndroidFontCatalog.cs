@@ -256,7 +256,8 @@ namespace Avalonia.Android.Platform.Fonts
         {
             match = null;
 
-            if (!TryMatchPlatform(familyName.ToLowerInvariant(), 'a', weight, italic, string.Empty, out var key) ||
+            if (!TryMatchPlatform(familyName.ToLowerInvariant(), 'a', CharacterPresentation.Default, weight, italic,
+                    string.Empty, out var key) ||
                 !TryGetFaceInfo(key, out var info))
             {
                 return false;
@@ -273,8 +274,8 @@ namespace Avalonia.Android.Platform.Fonts
         /// the face exists and covers the codepoint: the platform answers with its default face
         /// when nothing covers it.
         /// </summary>
-        private bool TryMatchPlatform(string familyName, int codepoint, int weight, bool italic, string languageTags,
-            out FaceKey key)
+        private bool TryMatchPlatform(string familyName, int codepoint, CharacterPresentation presentation, int weight, bool italic,
+            string languageTags, out FaceKey key)
         {
             key = default;
 
@@ -285,7 +286,7 @@ namespace Avalonia.Android.Platform.Fonts
 
             try
             {
-                if (!_systemFonts.TryMatch(familyName, codepoint, weight, italic, languageTags, out var font))
+                if (!_systemFonts.TryMatch(familyName, codepoint, presentation, weight, italic, languageTags, out var font))
                 {
                     return false;
                 }
@@ -382,7 +383,8 @@ namespace Avalonia.Android.Platform.Fonts
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
 
@@ -426,7 +428,7 @@ namespace Avalonia.Android.Platform.Fonts
             // The platform's own fallback (API 29+) knows the installed fonts best, including
             // updated ones; its answer is verified, and the configuration walk remains for the rest.
             if (_systemFonts != null &&
-                TryMatchPlatform(platformFamily ?? s_platformGenericFamilies[0], codepoint, requestedWeight, italic,
+                TryMatchPlatform(platformFamily ?? s_platformGenericFamilies[0], codepoint, presentation, requestedWeight, italic,
                     GetLanguageTags(culture), out var platformKey) &&
                 TryCreateRealFace(platformKey, out match))
             {
@@ -440,18 +442,19 @@ namespace Avalonia.Android.Platform.Fonts
                 return true;
             }
 
-            return TryMatchFallback(codepoint, requestedWeight, italic,
+            return TryMatchFallback(codepoint, presentation, requestedWeight, italic,
                 requested is not null && IsSerif(requested), culture, out match);
         }
 
-        private bool TryMatchFallback(int codepoint, int weight, bool italic, bool serif, CultureInfo culture,
-            [NotNullWhen(true)] out SystemFontFace? match)
+        private bool TryMatchFallback(int codepoint, CharacterPresentation presentation, int weight, bool italic, bool serif,
+            CultureInfo culture, [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
 
             var codepointInfo = new Codepoint((uint)codepoint);
             var script = codepointInfo.Script;
-            var isEmoji = HasEmojiPresentation(codepointInfo, codepoint);
+            var isEmoji = presentation == CharacterPresentation.Emoji ||
+                          presentation == CharacterPresentation.Default && HasEmojiPresentation(codepointInfo, codepoint);
 
             var language = new LanguageTag(culture.Name, Bcp47ScriptResolver.GetScriptSubtag(culture));
             var candidates = new List<(Family Family, int Rank)>();
@@ -465,9 +468,10 @@ namespace Avalonia.Android.Platform.Fonts
                     continue;
                 }
 
-                // Lower ranks first: emoji fonts for emoji, then the language match, then the
-                // variant, with file order breaking ties through the stable sort below.
-                var rank = (isEmoji && family.IsEmoji ? 0 : 8) + (2 - family.MatchLanguage(language)) * 2 +
+                // Lower ranks first: emoji fonts for emoji and last for text, then the language match,
+                // then the variant, with file order breaking ties through the stable sort below.
+                var rank = (!family.IsEmoji ? 8 : isEmoji ? 0 : presentation == CharacterPresentation.Text ? 16 : 8) +
+                           (2 - family.MatchLanguage(language)) * 2 +
                            (family.Variant == FontsXmlVariant.Elegant ? 1 : 0);
 
                 candidates.Add((family, rank));
@@ -930,7 +934,7 @@ namespace Avalonia.Android.Platform.Fonts
             key = default;
 
             if (_systemFonts is null || IsPlatformOnly ||
-                !TryMatchPlatform(familyName, 'a', 400, false, string.Empty, out key) ||
+                !TryMatchPlatform(familyName, 'a', CharacterPresentation.Default, 400, false, string.Empty, out key) ||
                 !TryGetFaceInfo(key, out var info))
             {
                 return false;
@@ -941,7 +945,7 @@ namespace Avalonia.Android.Platform.Fonts
                 return true;
             }
 
-            return !TryMatchPlatform(s_platformGenericFamilies[0], 'a', 400, false, string.Empty, out var defaultKey) ||
+            return !TryMatchPlatform(s_platformGenericFamilies[0], 'a', CharacterPresentation.Default, 400, false, string.Empty, out var defaultKey) ||
                    defaultKey != key;
         }
 

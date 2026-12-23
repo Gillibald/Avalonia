@@ -295,6 +295,24 @@ namespace Avalonia.Media.Fonts
         }
 
         /// <summary>
+        /// The presentation to ask the provider for. Text is only asked for where an emoji font could answer.
+        /// </summary>
+        private static CharacterPresentation GetPresentation(in CharacterMatchCache.Key key)
+        {
+            if (key.EmojiPresentation)
+            {
+                return CharacterPresentation.Emoji;
+            }
+
+            var codepoint = new Codepoint((uint)key.Codepoint);
+
+            return codepoint.HasEmojiPresentation ||
+                   codepoint.GraphemeBreakClass == GraphemeBreakClass.ExtendedPictographic ?
+                CharacterPresentation.Text :
+                CharacterPresentation.Default;
+        }
+
+        /// <summary>
         /// Gets the face the provider picks for <paramref name="codepoint"/>, if it also has the character
         /// of the request.
         /// </summary>
@@ -306,7 +324,7 @@ namespace Avalonia.Media.Fonts
             var properties = key.Properties;
 
             if (!_provider.TryMatchCharacter(codepoint, properties.Style, properties.Weight, properties.Stretch,
-                    key.FamilyName, culture, out var face))
+                    key.FamilyName, culture, GetPresentation(key), out var face))
             {
                 return false;
             }

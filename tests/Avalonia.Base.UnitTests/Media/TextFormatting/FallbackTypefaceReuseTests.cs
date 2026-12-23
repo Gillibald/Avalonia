@@ -440,7 +440,8 @@ namespace Avalonia.Base.UnitTests.Media.TextFormatting
             }
 
             public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-                string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+                string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+                [NotNullWhen(true)] out SystemFontFace? match)
             {
                 RequestedCodepoints.Add(codepoint);
 

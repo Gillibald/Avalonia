@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using Avalonia.Platform;
 
 namespace Avalonia.Android.Platform.Fonts
 {
@@ -72,7 +73,7 @@ namespace Avalonia.Android.Platform.Fonts
             return fonts;
         }
 
-        public override bool TryMatch(string familyName, int codepoint, int weight, bool italic, string languageTags,
+        public override bool TryMatch(string familyName, int codepoint, CharacterPresentation presentation, int weight, bool italic, string languageTags,
             [NotNullWhen(true)] out AndroidSystemFont? font)
         {
             font = null;
@@ -82,8 +83,13 @@ namespace Avalonia.Android.Platform.Fonts
                 return false;
             }
 
-            Span<char> text = stackalloc char[2];
+            Span<char> text = stackalloc char[3];
             var length = new Rune(codepoint).EncodeToUtf16(text);
+
+            if (presentation != CharacterPresentation.Default)
+            {
+                text[length++] = presentation == CharacterPresentation.Emoji ? '\uFE0F' : '\uFE0E';
+            }
 
             lock (_lock)
             {

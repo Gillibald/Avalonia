@@ -108,17 +108,35 @@ namespace Avalonia.DirectWrite.UnitTests
             using var provider = new DirectWriteFontProvider();
 
             Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var match));
+                null, null, CharacterPresentation.Default, out var match));
             Assert.True(File.Exists(match.FilePath));
 
             // CJK fallback finds a font that can display the codepoint.
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var cjkMatch));
+                null, null, CharacterPresentation.Default, out var cjkMatch));
             Assert.True(File.Exists(cjkMatch.FilePath));
 
             // Plane-16 private-use codepoints have no coverage anywhere.
             Assert.False(provider.TryMatchCharacter(0x10FF00, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, null, out _));
+                FontStretch.Normal, null, null, CharacterPresentation.Default, out _));
+        }
+
+        [Win32Fact]
+        public void Should_Prefer_The_Requested_Presentation()
+        {
+            using var provider = new DirectWriteFontProvider();
+
+            // U+231A WATCH is an emoji by default, U+2600 BLACK SUN WITH RAYS a text symbol.
+            foreach (var codepoint in new[] { 0x231A, 0x2600 })
+            {
+                Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, null, CharacterPresentation.Emoji, out var emoji));
+                Assert.Equal("Segoe UI Emoji", emoji.FamilyName);
+
+                Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, null, CharacterPresentation.Text, out var text));
+                Assert.NotEqual("Segoe UI Emoji", text.FamilyName);
+            }
         }
 
         [Win32Fact]
@@ -130,17 +148,17 @@ namespace Avalonia.DirectWrite.UnitTests
             // when the culture changes. Han unification makes the locale steer the pick, so both
             // must resolve (typically to different fonts, which is not asserted).
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, CultureInfo.GetCultureInfo("ja-JP"), out var japaneseMatch));
+                FontStretch.Normal, null, CultureInfo.GetCultureInfo("ja-JP"), CharacterPresentation.Default, out var japaneseMatch));
             Assert.True(File.Exists(japaneseMatch.FilePath));
 
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, null, CultureInfo.GetCultureInfo("zh-TW"), out var chineseMatch));
+                FontStretch.Normal, null, CultureInfo.GetCultureInfo("zh-TW"), CharacterPresentation.Default, out var chineseMatch));
             Assert.True(File.Exists(chineseMatch.FilePath));
 
             // A lone surrogate is not a valid codepoint; the match may miss or resolve to a
             // replacement, but it must not throw.
             provider.TryMatchCharacter(0xD800, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out _);
+                null, null, CharacterPresentation.Default, out _);
         }
 
         [Win32Fact]
@@ -151,12 +169,12 @@ namespace Avalonia.DirectWrite.UnitTests
             // The font system asks for a covering family at another weight through the character
             // match (biased by that family), so the family must win over the platform fallback.
             Assert.True(provider.TryMatchCharacter('a', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                "Arial", null, out var regular));
+                "Arial", null, CharacterPresentation.Default, out var regular));
             Assert.Equal("Arial", regular.FamilyName);
             Assert.Equal(FontWeight.Normal, regular.Weight);
 
             Assert.True(provider.TryMatchCharacter('a', FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
-                "Arial", null, out var bold));
+                "Arial", null, CharacterPresentation.Default, out var bold));
             Assert.Equal("Arial", bold.FamilyName);
             Assert.Equal(FontWeight.Bold, bold.Weight);
         }

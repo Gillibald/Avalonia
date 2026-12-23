@@ -147,9 +147,9 @@ namespace Avalonia.Skia.UnitTests.Media
                         foreach (var weight in new[] { FontWeight.Normal, FontWeight.Bold })
                         {
                             var skiaMatched = skia.TryMatchCharacter(codepoint, FontStyle.Normal, weight,
-                                FontStretch.Normal, familyName, culture, out var skiaFace);
+                                FontStretch.Normal, familyName, culture, CharacterPresentation.Default, out var skiaFace);
                             var directWriteMatched = directWrite.TryMatchCharacter(codepoint, FontStyle.Normal, weight,
-                                FontStretch.Normal, familyName, culture, out var directWriteFace);
+                                FontStretch.Normal, familyName, culture, CharacterPresentation.Default, out var directWriteFace);
 
                             var skiaIdentity = skiaMatched ? identities.Of(skiaFace!) : "none";
                             var directWriteIdentity = directWriteMatched ? identities.Of(directWriteFace!) : "none";

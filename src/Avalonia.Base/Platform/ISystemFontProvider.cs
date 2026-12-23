@@ -59,10 +59,15 @@ namespace Avalonia.Platform
         /// <param name="stretch">The requested font stretch.</param>
         /// <param name="familyName">An optional family name used as a matching hint.</param>
         /// <param name="culture">An optional culture used as a matching hint.</param>
+        /// <param name="presentation">
+        /// Whether a text or an emoji font is preferred. A provider that cannot tell them apart, or has no
+        /// font of the preferred kind, returns its best match for the character.
+        /// </param>
         /// <param name="match">The matched face, if the operation succeeds.</param>
         /// <returns><see langword="true"/> if a face could be matched; otherwise, <see langword="false"/>.</returns>
         bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match);
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match);
 
         /// <summary>
         /// Attempts to retrieve all faces of the specified family.

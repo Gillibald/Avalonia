@@ -36,6 +36,54 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             });
         }
 
+        [Theory]
+        [InlineData("a", CharacterPresentation.Default)]
+        [InlineData("1", CharacterPresentation.Default)]
+        [InlineData("\u231A", CharacterPresentation.Emoji)]
+        [InlineData("\u231A\uFE0E", CharacterPresentation.Text)]
+        [InlineData("\u2600", CharacterPresentation.Text)]
+        [InlineData("\u2600\uFE0F", CharacterPresentation.Emoji)]
+        public void Should_Ask_For_The_Presentation_Of_The_Text(string cluster, CharacterPresentation expected)
+        {
+            Run([("Family", FontStyle.Normal, FontWeight.Normal)], (collection, provider) =>
+            {
+                ((FontCollectionBase)collection).TryMatchCharacter(cluster[0], FontStyle.Normal, FontWeight.Normal,
+                    FontStretch.Normal, null, CultureInfo.InvariantCulture, Script.Unknown,
+                    FontFallbackScriptHints.HasEmojiPresentation(cluster), out _, out _);
+
+                Assert.Equal(expected, provider.LastPresentation);
+            });
+        }
+
+        [Fact]
+        public void Simulated_Bold_Should_Be_One_Face_That_Reports_Bold()
+        {
+            Run([("Family", FontStyle.Normal, FontWeight.Normal)], (collection, _) =>
+            {
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.SemiBold,
+                    FontStretch.Normal, out var semiBold));
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.Black,
+                    FontStretch.Normal, out var black));
+
+                Assert.Equal(FontSimulations.Bold, semiBold.FontSimulations);
+                Assert.Equal(FontWeight.Bold, semiBold.Weight);
+                Assert.Same(semiBold, black);
+            });
+        }
+
+        [Fact]
+        public void Simulated_Bold_Should_Not_Report_Less_Than_The_Design()
+        {
+            Run([("Family", FontStyle.Normal, FontWeight.Black)], (collection, _) =>
+            {
+                Assert.True(collection.TryGetGlyphTypeface("Family", FontStyle.Normal, FontWeight.ExtraBlack,
+                    FontStretch.Normal, out var glyphTypeface));
+
+                Assert.Equal(FontSimulations.Bold, glyphTypeface.FontSimulations);
+                Assert.Equal(FontWeight.Black, glyphTypeface.Weight);
+            });
+        }
+
         [Fact]
         public void Should_Share_The_Font_Data_Between_A_Face_And_Its_Simulated_Variant()
         {
@@ -388,6 +436,8 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             public int CharacterMatchCount { get; private set; }
 
+            public CharacterPresentation? LastPresentation { get; private set; }
+
             public string? HiddenFamily { get; set; }
 
             /// <summary>
@@ -424,9 +474,11 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             }
 
             public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-                string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+                string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+                [NotNullWhen(true)] out SystemFontFace? match)
             {
                 CharacterMatchCount++;
+                LastPresentation = presentation;
                 match = faces[0];
 
                 return true;

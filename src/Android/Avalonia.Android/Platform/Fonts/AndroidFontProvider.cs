@@ -78,12 +78,13 @@ namespace Avalonia.Android.Platform.Fonts
         }
 
         public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-            string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+            string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+            [NotNullWhen(true)] out SystemFontFace? match)
         {
             match = null;
 
             return TryGetCatalog(out var catalog) &&
-                   catalog.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, out match);
+                   catalog.TryMatchCharacter(codepoint, style, weight, stretch, familyName, culture, presentation, out match);
         }
 
         public bool TryGetFamilyFaces(string familyName, [NotNullWhen(true)] out IReadOnlyList<SystemFontFace>? faces)

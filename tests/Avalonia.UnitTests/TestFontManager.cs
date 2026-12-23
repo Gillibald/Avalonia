@@ -38,7 +38,8 @@ public class TestFontManager : ISystemFontProvider
     }
 
     public bool TryMatchCharacter(int codepoint, FontStyle style, FontWeight weight, FontStretch stretch,
-        string? familyName, CultureInfo? culture, [NotNullWhen(true)] out SystemFontFace? match)
+        string? familyName, CultureInfo? culture, CharacterPresentation presentation,
+        [NotNullWhen(true)] out SystemFontFace? match)
     {
         match = null;
 

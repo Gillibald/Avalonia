@@ -91,16 +91,16 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
 
             // Inter has no CJK coverage; the covering face wins.
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out var cjk));
+                null, null, CharacterPresentation.Default, out var cjk));
             Assert.Equal("MiSans Normal", cjk.FamilyName);
 
             // Both faces cover 'A'; the family hint decides.
             Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                "MiSans", null, out var hinted));
+                "MiSans", null, CharacterPresentation.Default, out var hinted));
             Assert.Equal("MiSans Normal", hinted.FamilyName);
 
             Assert.False(provider.TryMatchCharacter(0x10FF00, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                null, null, out _));
+                null, null, CharacterPresentation.Default, out _));
         }
 
         [Fact]
@@ -138,7 +138,7 @@ namespace Avalonia.Base.UnitTests.Media.Fonts
             Assert.True(provider.TryMatchFamily("Inter", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
                 out var first));
             Assert.True(provider.TryMatchCharacter('A', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal,
-                "Inter", null, out var second));
+                "Inter", null, CharacterPresentation.Default, out var second));
             Assert.True(provider.TryMatchFamily("Inter", FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,
                 out var bold));
 

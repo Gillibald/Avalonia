@@ -70,7 +70,7 @@ namespace Avalonia.Android.UnitTests
             Assert.Equal(_fixture.FontPath("Inter-Bold.ttf"), bold.FilePath);
 
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, null,
-                CultureInfo.GetCultureInfo("ko-KR"), out var korean));
+                CultureInfo.GetCultureInfo("ko-KR"), CharacterPresentation.Default, out var korean));
             Assert.Equal(_fixture.FontPath("CJK.ttc"), korean.FilePath);
             Assert.Equal(1, korean.FaceIndex);
 
@@ -91,7 +91,7 @@ namespace Avalonia.Android.UnitTests
             Assert.True(source.IsDisposed);
             Assert.Empty(provider.GetFontFamilyNames());
             Assert.False(provider.TryGetDefaultFontFace(out _));
-            Assert.False(provider.TryMatchCharacter('a', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, null, null, out _));
+            Assert.False(provider.TryMatchCharacter('a', FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, null, null, CharacterPresentation.Default, out _));
         }
 
         [Fact]
@@ -124,7 +124,7 @@ namespace Avalonia.Android.UnitTests
                         foreach (var family in new[] { null, "serif" })
                         {
                             Assert.True(provider.TryMatchCharacter(codepoint, FontStyle.Normal, FontWeight.Normal,
-                                FontStretch.Normal, family, CultureInfo.GetCultureInfo(culture), out var face));
+                                FontStretch.Normal, family, CultureInfo.GetCultureInfo(culture), CharacterPresentation.Default, out var face));
                             Assert.True(face.TryOpenFontMemory(out var memory));
                             memories.Add(memory);
                         }
@@ -168,7 +168,7 @@ namespace Avalonia.Android.UnitTests
 
             public override IReadOnlyList<AndroidSystemFont> GetFonts() => Array.Empty<AndroidSystemFont>();
 
-            public override bool TryMatch(string familyName, int codepoint, int weight, bool italic, string languageTags,
+            public override bool TryMatch(string familyName, int codepoint, CharacterPresentation presentation, int weight, bool italic, string languageTags,
                 [NotNullWhen(true)] out AndroidSystemFont? font)
             {
                 font = null;
