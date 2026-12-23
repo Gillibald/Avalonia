@@ -1,5 +1,7 @@
 ﻿using System;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Base.UnitTests.Media.Fonts;
@@ -168,6 +170,23 @@ public class HarfBuzzTextShaperTests
         }
     }
 
+    [Theory]
+    [InlineData(9)]
+    [InlineData(12)]
+    [InlineData(24)]
+    public void ShapeText_WithoutStatTable_DoesNotApplyTracking(double fontSize)
+    {
+        using (UnitTestApplication.Start(Services))
+        {
+            var typeface = LoadTypeface(s_TrakTestFontUri, hiddenTable: "STAT");
+
+            var result = _shaper.ShapeText("a".AsMemory(), new TextShaperOptions(typeface, fontSize));
+
+            Assert.True(typeface.TryGetHorizontalGlyphAdvance(typeface.CharacterToGlyphMap['a'], out var designAdvance));
+            Assert.Equal(designAdvance * fontSize / typeface.Metrics.DesignEmHeight, result[0].GlyphAdvance, 6);
+        }
+    }
+
     [Fact]
     public void ShapeText_AlternatingSizes_KeepsTrackingPerSize()
     {
@@ -272,11 +291,24 @@ public class HarfBuzzTextShaperTests
         }
     }
 
-    private static GlyphTypeface LoadTypeface(string uri)
+    private static GlyphTypeface LoadTypeface(string uri, string? hiddenTable = null)
     {
         var assetLoader = new StandardAssetLoader();
 
-        using var stream = assetLoader.Open(new Uri(uri));
+        using var source = assetLoader.Open(new Uri(uri));
+        using var stream = new MemoryStream();
+
+        source.CopyTo(stream);
+
+        if (hiddenTable is not null)
+        {
+            // An unknown tag in the table directory hides the table.
+            var directory = stream.GetBuffer().AsSpan(0, 512);
+
+            directory[directory.IndexOf(Encoding.ASCII.GetBytes(hiddenTable))] = (byte)'?';
+        }
+
+        stream.Position = 0;
 
         return new GlyphTypeface(UnmanagedFontMemory.LoadFromStream(stream));
     }
