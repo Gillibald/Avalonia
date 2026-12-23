@@ -63,7 +63,8 @@ namespace Avalonia.Skia.UnitTests.Media
 
             // U+4E2D is not in the system font.
             Assert.True(provider.TryMatchCharacter(0x4E2D, FontStyle.Italic, FontWeight.Bold, FontStretch.Normal,
-                systemFamily, null, default, out _));
+                systemFamily, null, default, out var fallback));
+            Assert.True(fallback.Weight >= FontWeight.Bold);
             Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Normal, FontWeight.Normal, FontStretch.Expanded,
                 out _));
             Assert.True(provider.TryMatchFamily(systemFamily, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal,

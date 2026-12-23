@@ -46,22 +46,50 @@ namespace Avalonia.Skia
         }
 
         /// <summary>
-        /// Gets the family name to pass to a character match.
+        /// Gets a typeface that has a glyph for a character, in the style of a family.
         /// </summary>
-        /// <returns>The name, or <c>null</c> to match the character without a family.</returns>
-        public string? GetCharacterMatchFamilyName(SKFontManager fontManager, string? familyName)
+        /// <returns>The typeface, or <c>null</c> when no font has the character.</returns>
+        /// <remarks>
+        /// CoreText only uses the fallback fonts made for the user interface, such as the bold of PingFang UI,
+        /// if the family is an alias. The alias is requested upright, at the normal width and in a weight it
+        /// has a face for, so the caller slants or emboldens the match if it still has to.
+        /// </remarks>
+        public SKTypeface? MatchCharacter(SKFontManager fontManager, string? familyName, SKFontStyle fontStyle,
+            string[] languages, int codepoint)
         {
             if (string.IsNullOrEmpty(familyName))
             {
-                return null;
+                return fontManager.MatchCharacter(null, fontStyle, languages, codepoint);
             }
 
             if (!IsAlias(familyName))
             {
-                return familyName;
+                return fontManager.MatchCharacter(familyName, fontStyle, languages, codepoint);
             }
 
-            return TryGetFamilyName(fontManager, familyName, out var designedName) ? designedName : null;
+            if (MatchFamily(fontManager, familyName, fontStyle) is { } typeface && typeface.ContainsGlyph(codepoint))
+            {
+                return typeface;
+            }
+
+            using var aliasStyle = new SKFontStyle(GetAliasWeight(familyName, fontStyle.Weight),
+                (int)SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
+
+            return fontManager.MatchCharacter(familyName, aliasStyle, languages, codepoint);
+        }
+
+        /// <summary>
+        /// Gets the nearest weight an alias has a face for. The serif and the monospaced font lack some of the
+        /// light and heavy weights the other system fonts have.
+        /// </summary>
+        private static int GetAliasWeight(string alias, int weight)
+        {
+            var hasAllWeights = !alias.EndsWith("Serif", StringComparison.OrdinalIgnoreCase) &&
+                                !alias.EndsWith("Monospaced", StringComparison.OrdinalIgnoreCase);
+
+            weight = (weight + 50) / 100 * 100;
+
+            return hasAllWeights ? Math.Clamp(weight, 100, 900) : Math.Clamp(weight, 400, 800);
         }
 
         private static bool IsAlias(string familyName)

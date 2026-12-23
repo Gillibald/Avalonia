@@ -54,9 +54,7 @@ namespace Avalonia.Skia
                 return TryCreateFace(defaultTypeface, null, out match);
             }
 
-            var typeface = _fontManager.MatchCharacter(
-                _matcher.GetCharacterMatchFamilyName(_fontManager, familyName),
-                fontStyle, t_languageTagBuffer, codepoint);
+            var typeface = _matcher.MatchCharacter(_fontManager, familyName, fontStyle, t_languageTagBuffer, codepoint);
 
             // Skia's font manager for the browser does not match characters. It only has the few fonts
             // that are built into Skia, so all of them can be searched.
