@@ -399,8 +399,12 @@ namespace Avalonia.Media.Fonts
             }
             else if (glyphTypeface.VariationAxes.Count > 0)
             {
+                // CoreText reports the weight 400 for the bold italic instance of the system font, so an
+                // instance that is heavier by its axis value must not be emboldened.
+                var weight = glyphTypeface.Weight > faceKey.Weight ? glyphTypeface.Weight : faceKey.Weight;
+
                 glyphTypeface = glyphTypeface.WithSimulations(GetFontSimulations(requestedKey.Style,
-                    requestedKey.Weight, faceKey.Style, faceKey.Weight));
+                    requestedKey.Weight, faceKey.Style, weight));
             }
             else if (TryCreateSyntheticGlyphTypeface(glyphTypeface, requestedKey.Style, requestedKey.Weight,
                          requestedKey.Stretch, out var synthetic))
