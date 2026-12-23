@@ -61,7 +61,7 @@ namespace Avalonia.Harfbuzz
 
             var font = harfBuzzTypeface.HBFont;
 
-            font.Shape(buffer, GetFeatures(options));
+            harfBuzzTypeface.Shape(buffer, GetFeatures(options), fontRenderingEmSize);
 
             // HarfBuzz produces glyphs in visual order for RTL by default: the first glyph
             // in the buffer is the leftmost visual glyph (highest cluster value). LTR output

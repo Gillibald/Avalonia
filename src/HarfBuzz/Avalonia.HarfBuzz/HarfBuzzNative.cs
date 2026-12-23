@@ -18,6 +18,7 @@ namespace Avalonia.Harfbuzz
         private const string AppleFrameworkPath = "@rpath/libHarfBuzzSharp.framework/libHarfBuzzSharp";
 
         private static bool s_isUnavailable;
+        private static bool s_isPtemUnavailable;
 
         static HarfBuzzNative()
         {
@@ -58,6 +59,34 @@ namespace Avalonia.Harfbuzz
             }
         }
 
+        /// <summary>
+        /// Sets the point size HarfBuzz evaluates size-dependent tables at, such as AAT
+        /// <c>trak</c>, on <paramref name="font"/>.
+        /// </summary>
+        /// <returns>
+        /// <c>false</c> when the loaded native library lacks the entry point; the font keeps
+        /// HarfBuzz's default of 12 pt.
+        /// </returns>
+        public static bool TrySetPtem(IntPtr font, float ptem)
+        {
+            if (s_isPtemUnavailable)
+            {
+                return false;
+            }
+
+            try
+            {
+                hb_font_set_ptem(font, ptem);
+
+                return true;
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+            {
+                s_isPtemUnavailable = true;
+                return false;
+            }
+        }
+
         private static IntPtr ResolveAppleFramework(
             string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
         {
@@ -71,5 +100,8 @@ namespace Avalonia.Harfbuzz
 
         [LibraryImport(LibraryName)]
         private static partial void hb_font_set_var_coords_normalized(IntPtr font, int* coords, uint coordsLength);
+
+        [LibraryImport(LibraryName)]
+        private static partial void hb_font_set_ptem(IntPtr font, float ptem);
     }
 }

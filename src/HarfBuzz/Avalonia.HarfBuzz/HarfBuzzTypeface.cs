@@ -1,13 +1,20 @@
 ﻿using System;
 using Avalonia.Media;
 using HarfBuzzSharp;
+using Buffer = HarfBuzzSharp.Buffer;
 
 namespace Avalonia.Harfbuzz
 {
     internal class HarfBuzzTypeface : ITextShaperTypeface
     {
+        private static readonly uint s_trakTag = new Tag('t', 'r', 'a', 'k');
+
         private readonly bool _ownsFace;
         private readonly NormalizedVariationPosition _variationPosition;
+
+        // Serializes setting the point size and shaping, so a concurrent call at another size
+        // cannot change the point size between the two. Null for faces without trak.
+        private readonly object? _shapeLock;
 
         public HarfBuzzTypeface(GlyphTypeface glyphTypeface)
         {
@@ -20,6 +27,14 @@ namespace Avalonia.Harfbuzz
             HBFont.SetFunctionsOpenType();
 
             _ownsFace = true;
+
+            // HarfBuzz evaluates the AAT trak table at the font's point size and falls back to
+            // 12 pt when none is set. OpenType shaping reads the point size for nothing else,
+            // so fonts without trak shape every size without setting it.
+            if (glyphTypeface.FontMemory.TryGetTable(s_trakTag, out _))
+            {
+                _shapeLock = new object();
+            }
         }
 
         private HarfBuzzTypeface(HarfBuzzTypeface source, Font font, NormalizedVariationPosition variation)
@@ -29,6 +44,11 @@ namespace Avalonia.Harfbuzz
             HBFont = font;
 
             _variationPosition = variation;
+
+            if (source._shapeLock is not null)
+            {
+                _shapeLock = new object();
+            }
         }
 
         public GlyphTypeface GlyphTypeface { get; }
@@ -36,6 +56,35 @@ namespace Avalonia.Harfbuzz
         public Font HBFont { get; }
 
         NormalizedVariationPosition ITextShaperTypeface.VariationPosition => _variationPosition;
+
+        /// <summary>
+        /// Shapes <paramref name="buffer"/> with <see cref="HBFont"/> at
+        /// <paramref name="fontRenderingEmSize"/>.
+        /// </summary>
+        /// <param name="buffer">The buffer to shape.</param>
+        /// <param name="features">The OpenType features to apply.</param>
+        /// <param name="fontRenderingEmSize">The em size in device-independent pixels.</param>
+        /// <remarks>
+        /// The point size given to HarfBuzz is the em size in device-independent pixels. On
+        /// macOS a point and a device-independent pixel are the same unit, which matches how
+        /// Core Text applies trak at the size a font is created with.
+        /// </remarks>
+        public void Shape(Buffer buffer, Feature[] features, double fontRenderingEmSize)
+        {
+            if (_shapeLock is null)
+            {
+                HBFont.Shape(buffer, features);
+
+                return;
+            }
+
+            lock (_shapeLock)
+            {
+                HarfBuzzNative.TrySetPtem(HBFont.Handle, (float)fontRenderingEmSize);
+
+                HBFont.Shape(buffer, features);
+            }
+        }
 
         ITextShaperTypeface ITextShaperTypeface.WithVariation(NormalizedVariationPosition variation)
         {
