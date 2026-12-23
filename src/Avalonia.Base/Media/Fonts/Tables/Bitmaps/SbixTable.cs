@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Avalonia.Media.Fonts.Rasterization;
 using Avalonia.Media.Fonts.Tables.Glyf;
 using Avalonia.Media.Fonts.Tables.Metrics;
@@ -9,7 +10,8 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
 {
     /// <summary>
     /// The Apple color bitmap format: per-strike encoded glyph records ('png ', 'jpg ',
-    /// 'tiff') plus one 'dupe' indirection. Format capability lives with the registered
+    /// 'tiff') plus one indirection: 'dupe' draws another glyph's image, 'flip' draws it mirrored
+    /// left to right. Format capability lives with the registered
     /// <see cref="IBitmapGlyphDecoder"/>, not here: the table hands every image payload
     /// through, so the Skia decoder covers PNG/JPEG today and TIFF lights up when a codec
     /// that handles it (the universal bitmap infrastructure) takes over the binding — an
@@ -24,6 +26,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         private const uint JpgTag = 0x6A706720;    // 'jpg '
         private const uint TiffTag = 0x74696666;   // 'tiff'
         private const uint DupeTag = 0x64757065;   // 'dupe'
+        private const uint FlipTag = 0x666C6970;   // 'flip', used by Apple Color Emoji but in neither specification
         private const ulong PngSignature = 0x89504E470D0A1A0A;
         private const uint IhdrType = 0x49484452;  // 'IHDR'
 
@@ -153,7 +156,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
             bounds = default;
 
             if ((uint)strike.Index >= (uint)_strikes.Length ||
-                !TryGetRecord(strike.Index, glyphIndex, 0, out var image, out var originX, out var originY))
+                !TryGetRecord(strike.Index, glyphIndex, 0, out var image, out var originX, out var originY, out _))
             {
                 return false;
             }
@@ -185,7 +188,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         {
             for (var i = 0; i < _strikes.Length; i++)
             {
-                if (TryGetRecord(i, glyphIndex, 0, out _, out _, out _))
+                if (TryGetRecord(i, glyphIndex, 0, out _, out _, out _, out _))
                 {
                     return true;
                 }
@@ -195,7 +198,8 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         }
 
         public bool HasGlyphImage(in BitmapStrike strike, ushort glyphIndex)
-            => (uint)strike.Index < (uint)_strikes.Length && TryGetRecord(strike.Index, glyphIndex, 0, out _, out _, out _);
+            => (uint)strike.Index < (uint)_strikes.Length && TryGetRecord(strike.Index, glyphIndex, 0, out _, out _,
+                out _, out _);
 
         public bool TryGetPlacement(in BitmapStrike strike, ushort glyphIndex, IBitmapGlyphDecoder decoder,
             out BitmapGlyphPlacement placement)
@@ -214,10 +218,16 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
                 return true;
             }
 
-            if (!TryGetRecord(strike.Index, glyphIndex, 0, out var png, out var originX, out var originY) ||
+            if (!TryGetRecord(strike.Index, glyphIndex, 0, out var png, out var originX, out var originY,
+                    out var mirrored) ||
                 !TextRasterCounters.Decode(decoder, png, out var decoded))
             {
                 return false;
+            }
+
+            if (mirrored)
+            {
+                decoded = Mirror(decoded);
             }
 
             // sbix origin offsets are the bitmap's lower-left corner from that of the outline,
@@ -255,16 +265,34 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
             return (left * scale, yMin * scale);
         }
 
-        private bool TryGetRecord(int strikeIndex, ushort glyphIndex, int depth,
-            out ReadOnlyMemory<byte> png, out short originX, out short originY)
+        /// <summary>A copy of the image with every row reversed.</summary>
+        private static DecodedGlyphBitmap Mirror(in DecodedGlyphBitmap image)
         {
+            var mirrored = new byte[image.Width * image.Height * 4];
+            var source = MemoryMarshal.Cast<byte, uint>(image.Bgra.AsSpan(0, mirrored.Length));
+            var target = MemoryMarshal.Cast<byte, uint>(mirrored.AsSpan());
+
+            source.CopyTo(target);
+
+            for (var y = 0; y < image.Height; y++)
+            {
+                target.Slice(y * image.Width, image.Width).Reverse();
+            }
+
+            return new DecodedGlyphBitmap(mirrored, image.Width, image.Height);
+        }
+
+        private bool TryGetRecord(int strikeIndex, ushort glyphIndex, int depth,
+            out ReadOnlyMemory<byte> png, out short originX, out short originY, out bool mirrored)
+        {
+            mirrored = false;
             png = default;
             originX = 0;
             originY = 0;
 
             if (glyphIndex >= _glyphCount || depth > 1)
             {
-                return false;   // one 'dupe' hop only — hostile chains stop here
+                return false;   // one hop only — hostile chains stop here
             }
 
             var span = _data.Span;
@@ -284,11 +312,18 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
             var record = span.Slice((int)start, (int)(end - start));
             var graphicType = BinaryPrimitives.ReadUInt32BigEndian(record.Slice(4));
 
-            if (graphicType == DupeTag)
+            if (graphicType is DupeTag or FlipTag)
             {
-                return record.Length >= 10 &&
-                    TryGetRecord(strikeIndex, BinaryPrimitives.ReadUInt16BigEndian(record.Slice(8)), depth + 1,
-                        out png, out originX, out originY);
+                // The origin offsets are those of the record that holds the image, as in CoreText.
+                if (record.Length < 10 ||
+                    !TryGetRecord(strikeIndex, BinaryPrimitives.ReadUInt16BigEndian(record.Slice(8)), depth + 1,
+                        out png, out originX, out originY, out _))
+                {
+                    return false;
+                }
+
+                mirrored = graphicType == FlipTag;
+                return true;
             }
 
             if (graphicType != PngTag && graphicType != JpgTag && graphicType != TiffTag)
