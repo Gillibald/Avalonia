@@ -294,7 +294,8 @@ namespace Avalonia.Skia.UnitTests.Media
             foreach (var c in graphicType) sbix.UInt8((byte)c);
             foreach (var b in png) sbix.UInt8(b);
 
-            var grafted = font.Replace("sbix", sbix.ToArray()).ToBytes();
+            // An sbix image starts at the side bearing of the glyph's outline; without one it starts at the pen.
+            var grafted = font.Replace("sbix", sbix.ToArray()).PatchUInt16("hmtx", bitmapGlyph * 4 + 2, 0).ToBytes();
 
             using var skData = SKData.CreateCopy(grafted);
             var skTypeface = SKTypeface.FromData(skData);

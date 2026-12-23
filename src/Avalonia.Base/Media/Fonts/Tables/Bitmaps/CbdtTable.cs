@@ -255,7 +255,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         }
 
         /// <summary>CBDT metrics describe the image, so the bounds need no decoding.</summary>
-        public bool TryGetImageBounds(in BitmapStrike strike, ushort glyphIndex, out PixelRect bounds)
+        public bool TryGetImageBounds(in BitmapStrike strike, ushort glyphIndex, out Rect bounds)
         {
             if (!TryGetGlyphImage(strike, glyphIndex, out var image))
             {
@@ -263,7 +263,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
                 return false;
             }
 
-            bounds = new PixelRect(image.BearingX, -image.BearingY, image.Width, image.Height);
+            bounds = new Rect(image.BearingX, -image.BearingY, image.Width, image.Height);
             return true;
         }
 

@@ -350,7 +350,7 @@ namespace Avalonia.Media.Fonts.Rasterization
                     return false;
                 }
 
-                image = new PixelRect(placement.Left, placement.Top, placement.Bitmap.Width, placement.Bitmap.Height);
+                image = new Rect(placement.Left, placement.Top, placement.Bitmap.Width, placement.Bitmap.Height);
             }
 
             if (image.Width <= 0 || image.Height <= 0 || strike.PpemY <= 0)
@@ -367,8 +367,8 @@ namespace Avalonia.Media.Fonts.Rasterization
 
             for (var corner = 0; corner < 4; corner++)
             {
-                var x = ((corner & 1) == 0 ? image.X - 0.5f : image.Right + 0.5f) * scale;
-                var y = ((corner & 2) == 0 ? image.Y - 0.5f : image.Bottom + 0.5f) * scale;
+                var x = ((corner & 1) == 0 ? (float)image.X - 0.5f : (float)image.Right + 0.5f) * scale;
+                var y = ((corner & 2) == 0 ? (float)image.Y - 0.5f : (float)image.Bottom + 0.5f) * scale;
                 var deviceX = x * linear.Scale11 + y * linear.Skew21;
                 var deviceY = x * linear.Skew12 + y * linear.Scale22;
 

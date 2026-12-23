@@ -161,14 +161,14 @@ namespace Avalonia.Media.Fonts.Rasterization
                 source.SelectStrike(float.MaxValue, glyph) is var largest &&
                 source.TryGetPlacement(largest, glyph, decoder, out var placement))
             {
-                bounds = ToDips(new PixelRect(placement.Left, placement.Top, placement.Bitmap.Width,
+                bounds = ToDips(new Rect(placement.Left, placement.Top, placement.Bitmap.Width,
                     placement.Bitmap.Height), emSize / largest.PpemY);
             }
 
             return bounds?.Inflate(BoundsSlack) ?? default;
         }
 
-        private static Rect ToDips(PixelRect image, double dipsPerPixel)
+        private static Rect ToDips(Rect image, double dipsPerPixel)
             => new(image.X * dipsPerPixel, image.Y * dipsPerPixel, image.Width * dipsPerPixel,
                 image.Height * dipsPerPixel);
     }
