@@ -4,11 +4,13 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
 {
     /// <summary>
     /// A decoded strike glyph with its placement: pen-relative, y-down, in strike pixels.
-    /// CBDT bearings and sbix origin offsets both normalize to this shape.
+    /// CBDT bearings and sbix origin offsets both normalize to this shape. The position is
+    /// fractional: sbix images start at the outline box, whose design units rarely land on a whole
+    /// strike pixel.
     /// </summary>
     internal readonly struct BitmapGlyphPlacement
     {
-        public BitmapGlyphPlacement(DecodedGlyphBitmap bitmap, int left, int top)
+        public BitmapGlyphPlacement(DecodedGlyphBitmap bitmap, float left, float top)
         {
             Bitmap = bitmap;
             Left = left;
@@ -16,8 +18,8 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         }
 
         public DecodedGlyphBitmap Bitmap { get; }
-        public int Left { get; }
-        public int Top { get; }
+        public float Left { get; }
+        public float Top { get; }
     }
 
     /// <summary>
@@ -51,7 +53,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         /// decoding; <c>false</c> when the strike has no image for the glyph or its size is only
         /// known after decoding.
         /// </summary>
-        bool TryGetImageBounds(in BitmapStrike strike, ushort glyphIndex, out PixelRect bounds);
+        bool TryGetImageBounds(in BitmapStrike strike, ushort glyphIndex, out Rect bounds);
 
         bool TryGetPlacement(in BitmapStrike strike, ushort glyphIndex, IBitmapGlyphDecoder decoder,
             out BitmapGlyphPlacement placement);

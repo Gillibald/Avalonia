@@ -455,7 +455,8 @@ namespace Avalonia.Media
                 // first, sbix (Apple) as the alternative; real fonts carry one or the other.
                 if (!Fonts.Tables.Bitmaps.CbdtTable.TryLoad(this, out _cbdtTable))
                 {
-                    Fonts.Tables.Bitmaps.SbixTable.TryLoad(this, out _sbixTable);
+                    Fonts.Tables.Bitmaps.SbixTable.TryLoad(this, _glyfTable, _hmTable,
+                        GetFontDesignEmHeight(headTable), out _sbixTable);
                 }
             }
 

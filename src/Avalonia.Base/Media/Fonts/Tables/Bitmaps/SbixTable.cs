@@ -2,6 +2,8 @@ using System;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Media.Fonts.Rasterization;
+using Avalonia.Media.Fonts.Tables.Glyf;
+using Avalonia.Media.Fonts.Tables.Metrics;
 
 namespace Avalonia.Media.Fonts.Tables.Bitmaps
 {
@@ -31,9 +33,16 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         private readonly int _glyphCount;
         private readonly (uint Offset, ushort Ppem)[] _strikes;
         private readonly DecodedBitmapCache _decoded;
+        private readonly GlyfTable? _glyf;
+        private readonly HorizontalMetricsTable? _hmtx;
+        private readonly int _unitsPerEm;
 
-        private SbixTable(ReadOnlyMemory<byte> data, int glyphCount, (uint, ushort)[] strikes, GlyphTypeface owner)
+        private SbixTable(ReadOnlyMemory<byte> data, int glyphCount, (uint, ushort)[] strikes, GlyphTypeface owner,
+            GlyfTable? glyf, HorizontalMetricsTable? hmtx, int unitsPerEm)
         {
+            _glyf = glyf;
+            _hmtx = hmtx;
+            _unitsPerEm = unitsPerEm;
             _data = data;
             _glyphCount = glyphCount;
             _strikes = strikes;
@@ -43,7 +52,13 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         /// <summary>Drops the decoded images of a typeface that draws no more.</summary>
         public void ReleaseDecoded() => _decoded.Release();
 
-        public static bool TryLoad(GlyphTypeface glyphTypeface, [NotNullWhen(true)] out SbixTable? table)
+        /// <param name="glyphTypeface">The typeface whose font data holds the table.</param>
+        /// <param name="glyf">The outlines the images are placed on; <c>null</c> for a font without them.</param>
+        /// <param name="hmtx">The side bearings of the outlines.</param>
+        /// <param name="unitsPerEm">The design units of the em square.</param>
+        /// <param name="table">The loaded table.</param>
+        public static bool TryLoad(GlyphTypeface glyphTypeface, GlyfTable? glyf, HorizontalMetricsTable? hmtx,
+            int unitsPerEm, [NotNullWhen(true)] out SbixTable? table)
         {
             table = null;
 
@@ -90,7 +105,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
             }
 
             Array.Resize(ref strikes, count);
-            table = new SbixTable(data, glyphCount, strikes, glyphTypeface);
+            table = new SbixTable(data, glyphCount, strikes, glyphTypeface, glyf, hmtx, unitsPerEm);
             return true;
         }
 
@@ -133,7 +148,7 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
         /// The size of a PNG record comes from its IHDR chunk; JPEG and TIFF records report no
         /// bounds before decoding.
         /// </summary>
-        public bool TryGetImageBounds(in BitmapStrike strike, ushort glyphIndex, out PixelRect bounds)
+        public bool TryGetImageBounds(in BitmapStrike strike, ushort glyphIndex, out Rect bounds)
         {
             bounds = default;
 
@@ -160,7 +175,9 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
                 return false;
             }
 
-            bounds = new PixelRect(originX, -(originY + (int)height), (int)width, (int)height);
+            var (left, bottom) = GetOutlineCorner(strike, glyphIndex);
+
+            bounds = new Rect(left + originX, -(bottom + originY + height), width, height);
             return true;
         }
 
@@ -203,12 +220,39 @@ namespace Avalonia.Media.Fonts.Tables.Bitmaps
                 return false;
             }
 
-            // sbix origin offsets are the bitmap's lower-left corner from the glyph origin,
+            // sbix origin offsets are the bitmap's lower-left corner from that of the outline,
             // y-up; normalize to the pipeline's pen-relative y-down top-left.
-            placement = new BitmapGlyphPlacement(decoded, originX, -(originY + decoded.Height));
+            var (left, bottom) = GetOutlineCorner(strike, glyphIndex);
+
+            placement = new BitmapGlyphPlacement(decoded, left + originX, -(bottom + originY + decoded.Height));
 
             _decoded.Add(key, placement);
             return true;
+        }
+
+        /// <summary>
+        /// The point the origin offsets of a glyph's image count from, relative to the pen in strike
+        /// pixels with y up: the lower left corner of its outline, or the pen itself for a glyph
+        /// without contours.
+        /// </summary>
+        /// <remarks>
+        /// The specification names the outline box's xMin. The side bearing is where the outline's
+        /// left edge is drawn, and CoreText places the image by it where a font lets the two differ.
+        /// </remarks>
+        private (float Left, float Bottom) GetOutlineCorner(in BitmapStrike strike, ushort glyphIndex)
+        {
+            if (_glyf is null || _unitsPerEm <= 0 || _glyf.IsEmptyGlyph(glyphIndex) ||
+                !_glyf.TryGetGlyphBounds(glyphIndex, out var xMin, out var yMin, out _, out _))
+            {
+                return default;
+            }
+
+            var left = _hmtx is not null && _hmtx.TryGetMetrics(glyphIndex, out var metric)
+                ? metric.LeftSideBearing
+                : xMin;
+            var scale = (float)strike.PpemY / _unitsPerEm;
+
+            return (left * scale, yMin * scale);
         }
 
         private bool TryGetRecord(int strikeIndex, ushort glyphIndex, int depth,
